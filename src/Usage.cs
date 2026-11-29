@@ -52,6 +52,55 @@ namespace DandyPicker
 
         public double? SessionPace { get { return Pace(SessionReset, SessionLength); } }
         public double? WeekPace { get { return Pace(WeekReset, WeekLength); } }
+
+        public string SessionTip { get { return Describe("Session", Session, SessionReset, SessionLength); } }
+        public string WeekTip { get { return Describe("This week", Week, WeekReset, WeekLength); } }
+
+        const string NL = "\n";
+
+        // What's used, where usage would be if spread evenly over the window, and when it runs
+        // out if it keeps going at the rate it has so far (used / time since the window began).
+        public static string Describe(string what, double used, DateTime? reset, TimeSpan length)
+        {
+            var lines = new List<string> { what + ": " + Math.Round(used) + "% used" };
+            if (reset == null) { lines.Add("Not started yet"); return string.Join(NL, lines); }
+
+            var now = DateTime.Now;
+            var left = reset.Value - now;
+            if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+            if (left > length) left = length;
+            var gone = length - left;
+            lines.Add("On pace: " + Math.Round(gone.TotalMinutes / length.TotalMinutes * 100) + "% by now · resets in " + Span(left) + ", " + At(reset.Value));
+
+            if (used >= 100) lines.Add("Used up until the reset");
+            else if (used <= 0 || gone.TotalMinutes < 1) lines.Add("Too early to forecast");
+            else
+            {
+                double perMinute = used / gone.TotalMinutes;
+                double outIn = (100 - used) / perMinute;
+                if (outIn < left.TotalMinutes)
+                {
+                    var outAt = now.AddMinutes(outIn);
+                    lines.Add("At this rate: runs out in " + Span(TimeSpan.FromMinutes(outIn)) + ", " + At(outAt) +
+                              " (" + Span(left - TimeSpan.FromMinutes(outIn)) + " before the reset)");
+                }
+                else lines.Add("At this rate: about " + Math.Round(used + perMinute * left.TotalMinutes) + "% by the reset");
+            }
+            return string.Join(NL, lines);
+        }
+
+        static string Span(TimeSpan d)
+        {
+            if (d.TotalMinutes < 1) return "under a minute";
+            if (d.TotalDays >= 1) return (int)d.TotalDays + "d " + d.Hours + "h";
+            if (d.TotalHours >= 1) return (int)d.TotalHours + "h " + d.Minutes.ToString("00") + "m";
+            return d.Minutes + "m";
+        }
+
+        static string At(DateTime t)
+        {
+            return t.ToString(t.Date == DateTime.Today ? "h:mm tt" : "ddd h:mm tt", CultureInfo.CurrentCulture);
+        }
     }
 
     // Plan usage (the 5-hour session and the week) for a profile's claude.ai account.

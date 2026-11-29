@@ -87,7 +87,40 @@ namespace DandyPicker
         protected override Size MeasureOverride(Size available) { return new Size(Width, Height); }
 
         protected override void OnPointerEntered(PointerEventArgs e) { base.OnPointerEntered(e); Kick(); }
-        protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); Kick(); }
+        protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); ShowTickTip(null); Kick(); }
+
+        // Hovering a ring's on-pace tick shows that ring's usage and forecast.
+        string tickTip;
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+            string tip = null;
+            if (usage != null && usage.Error == null)
+            {
+                double scale = Math.Min(Bounds.Width / W, Bounds.Height / H);
+                var at = e.GetPosition(this);
+                var p = new Point(at.X / scale, at.Y / scale - Top);
+                double best = 13;   // how near counts, in the 380-wide drawing space
+                Action<Poly, double?, Func<string>> near = (ring, pace, text) =>
+                {
+                    if (pace == null) return;
+                    var c = ring.PointAt(Clamp01(pace.Value / 100));
+                    double d = Math.Sqrt((c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y));
+                    if (d < best) { best = d; tip = text(); }
+                };
+                near(SessionRing, usage.SessionPace, () => usage.SessionTip);
+                near(WeekRing, usage.WeekPace, () => usage.WeekTip);
+            }
+            ShowTickTip(tip);
+        }
+
+        void ShowTickTip(string tip)
+        {
+            if (tip == tickTip) return;
+            tickTip = tip;
+            ToolTip.SetTip(this, tip);
+            ToolTip.SetIsOpen(this, tip != null);
+        }
 
         // Asks for frames until nothing is moving.
         void Kick()
