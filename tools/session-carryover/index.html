@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Session Carry-over</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #171b2e; --panel: #1f2540; --panel2: #262d4d; --line: #343c63;
+    --text: #e8e9f2; --muted: #9aa0c0; --gold: #f2c14e; --gold-soft: #ffe08a;
+    --blue: #7fa7ff; --coral: #ff8a7a; --green: #8fd6a6;
+    font-family: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); height: 100vh; display: grid;
+         grid-template-columns: 380px 1fr; overflow: hidden; font-size: 14px; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  header.brand { padding: 16px 16px 8px; }
+  header.brand h1 { margin: 0; font-size: 17px; color: var(--gold); letter-spacing: .2px; }
+  header.brand p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .filters { padding: 8px 16px 12px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
+  input, select { width: 100%; background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+                  border-radius: 8px; padding: 8px 10px; font: inherit; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  label.check { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+  label.check input { width: auto; }
+  #list { overflow-y: auto; flex: 1; }
+  .group { padding: 10px 16px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px;
+           position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .item { padding: 10px 16px; border-bottom: 1px solid #2a3154; cursor: pointer; }
+  .item:hover { background: var(--panel2); }
+  .item.active { background: #2f3760; box-shadow: inset 3px 0 0 var(--gold); }
+  .item .t { font-weight: 600; line-height: 1.3; }
+  .item .s { color: var(--muted); font-size: 12px; margin-top: 3px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #33406e; color: var(--blue); }
+  .chip.gold { background: #4a3f22; color: var(--gold-soft); }
+  .chip.dim { background: #2b3050; color: var(--muted); }
+  main { overflow-y: auto; min-height: 0; }
+  .empty { color: var(--muted); padding: 60px; text-align: center; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 28px 60px; }
+  h2 { margin: 0 0 6px; font-size: 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 14px; }
+  .card h3 { margin: 0 0 10px; font-size: 13px; color: var(--gold); text-transform: uppercase; letter-spacing: .6px; }
+  dl { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+  .stats { display: flex; gap: 22px; flex-wrap: wrap; }
+  .stat b { display: block; font-size: 20px; color: var(--gold-soft); }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+           padding: 8px 14px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--gold); }
+  button.primary { background: var(--gold); color: #1d1a10; border-color: var(--gold); font-weight: 700; }
+  button:disabled { opacity: .5; cursor: progress; }
+  textarea { width: 100%; min-height: 96px; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+             border-radius: 8px; padding: 10px; font: 13px/1.45 "Atkinson Hyperlegible Mono", Consolas, monospace; resize: vertical; }
+  ol.steps { margin: 10px 0 0; padding-left: 20px; color: var(--muted); line-height: 1.6; }
+  ol.steps b { color: var(--text); }
+  .msg { margin: 12px 0; padding: 12px 14px; border-radius: 10px; white-space: pre-wrap; word-wrap: break-word; line-height: 1.5; }
+  .msg.user { background: #2c3560; border-left: 3px solid var(--blue); }
+  .msg.assistant { background: var(--panel); border-left: 3px solid var(--gold); }
+  .msg .who { font-size: 11px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .5px; }
+  .tool { margin: 3px 0 3px 14px; font: 12px/1.4 "Atkinson Hyperlegible Mono", Consolas, monospace; color: var(--muted); }
+  .tool summary { cursor: pointer; } .tool pre { white-space: pre-wrap; margin: 4px 0 8px; color: #b9bdd6; }
+  .notice { color: var(--coral); margin-top: 8px; }
+  .ok { color: var(--green); }
+  .files li { font-family: Consolas, monospace; font-size: 12px; color: #c9cce0; }
+  #profbar { padding: 0 16px 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .pstat { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pstat.on { border-color: #4f6a4f; color: var(--green); }
+  .pstat i { font-style: normal; }
+  .chip.open { background: #20402c; color: var(--green); }
+  .chip.shared { background: #3a2f55; color: #c9b5ff; }
+  table.side { width: 100%; border-collapse: collapse; }
+  table.side td { padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+  table.side td:last-child { text-align: right; }
+  .warn { background: #3d2a22; border: 1px solid #6b3f30; color: #ffc8b8; padding: 10px 12px; border-radius: 8px; margin: 8px 0; }
+  .link { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .link:first-of-type { border-top: 0; }
+  .link .name { font-weight: 700; font-size: 15px; }
+  .link .sub { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-all; }
+  .plan { grid-column: 1 / -1; background: var(--panel2); border-radius: 8px; padding: 10px 12px; }
+  .plan h4 { margin: 8px 0 4px; font-size: 12px; color: var(--gold-soft); text-transform: uppercase; letter-spacing: .5px; }
+  .plan h4:first-child { margin-top: 0; }
+  .plan ul { margin: 0; padding-left: 18px; line-height: 1.5; }
+  .checks { display: flex; gap: 14px; flex-wrap: wrap; margin: 8px 0; }
+  .checks label { display: flex; gap: 6px; align-items: center; }
+  .checks input { width: auto; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
+  .toolbar h3 { margin: 0; color: var(--gold); font-size: 13px; text-transform: uppercase; letter-spacing: .6px; }
+</style>
+</head>
+<body>
+<aside>
+  <header class="brand">
+    <h1>Session Carry-over</h1>
+    <p>Every Claude Code session on this PC, from every DandyPicker profile.</p>
+  </header>
+  <div id="profbar"></div>
+  <div style="padding:0 16px 10px"><button id="linksBtn" style="width:100%">Linked folders</button></div>
+  <div class="filters">
+    <input id="q" placeholder="Search titles, first prompts, folders…">
+    <div class="row2">
+      <select id="proj"><option value="">All projects</option></select>
+      <select id="prof"><option value="">All profiles</option></select>
+    </div>
+    <div class="row2">
+      <label class="check"><input type="checkbox" id="arch"> Show archived</label>
+      <label class="check"><input type="checkbox" id="onlyShared"> Only shared</label>
+    </div>
+  </div>
+  <div id="list"><div class="empty">Loading sessions…</div></div>
+</aside>
+<main id="main"></main>
+
+<script>
+const $ = s => document.querySelector(s);
+let all = [], current = null, flash = "";
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+const folderName = p => (p || "").split(/[\\/]/).filter(Boolean).pop() || "(unknown folder)";
+const when = s => s ? s.replace("T", " ") : "";
+const kb = n => n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.round(n / 1e3) + " KB";
+
+async function loadProfiles() {
+  const r = await fetch("/api/profiles").then(r => r.json());
+  const bar = $("#profbar"); bar.innerHTML = "";
+  for (const p of r.profiles)
+    bar.append(el("span", { class: "pstat" + (p.running ? " on" : ""), title: `account ${p.account}\n${p.root}` },
+      el("i", {}, p.running ? "● " : "○ "), `${p.name} ${p.running ? "open" : "closed"}`));
+  const n = Object.keys(r.shared).length;
+  if (n) bar.append(el("button", { style: "padding:3px 10px;font-size:12px", onclick: async e => {
+    e.target.disabled = true;
+    const res = await post("/api/sync", { all: true }).then(r => r.json());
+    e.target.disabled = false;
+    const up = Object.values(res).flatMap(x => x.updated || []).length, sk = Object.values(res).flatMap(x => x.skipped || []);
+    alert(`Synced ${n} shared session(s): ${up} record(s) updated.` + (sk.length ? `\nSkipped (profile open): ${sk.join(", ")}` : ""));
+  } }, `Sync all shared (${n})`));
+}
+
+async function load() {
+  loadProfiles();
+  const r = await fetch("/api/sessions").then(r => r.json());
+  all = r.sessions;
+  const projs = [...new Set(all.map(s => s.cwd || s.project))].sort((a, b) => folderName(a).localeCompare(folderName(b)));
+  $("#proj").append(...projs.map(p => el("option", { value: p }, folderName(p))));
+  $("#prof").append(...r.profiles.map(p => el("option", { value: p }, p)), el("option", { value: "__none" }, "No app record"));
+  const want = new URLSearchParams(location.search).get("project");
+  if (want) { const m = projs.find(p => folderName(p).toLowerCase() === want.toLowerCase()); if (m) $("#proj").value = m; }
+  render();
+}
+
+function render() {
+  const q = $("#q").value.toLowerCase(), proj = $("#proj").value, prof = $("#prof").value, arch = $("#arch").checked;
+  const rows = all.filter(s =>
+    (!proj || (s.cwd || s.project) === proj) &&
+    (!prof || (prof === "__none" ? !s.profiles.length : s.profiles.includes(prof))) &&
+    (arch || !s.archived) &&
+    (!$("#onlyShared").checked || s.shared) &&
+    (!q || (s.title + " " + s.first + " " + s.cwd).toLowerCase().includes(q)));
+  const list = $("#list"); list.innerHTML = "";
+  if (!rows.length) { list.append(el("div", { class: "empty" }, "No sessions match.")); return; }
+  const groups = {};
+  for (const s of rows) (groups[s.cwd || s.project] ??= []).push(s);
+  for (const [g, items] of Object.entries(groups)) {
+    list.append(el("div", { class: "group" }, `${folderName(g)} · ${items.length}`));
+    for (const s of items) {
+      const it = el("div", { class: "item" + (current === s.path ? " active" : ""), onclick: () => open(s.path) },
+        el("div", { class: "t" }, s.title),
+        el("div", { class: "s" }, when(s.modified),
+          ...s.profiles.map(p => el("span", { class: "chip gold" }, p)),
+          s.shared ? el("span", { class: "chip shared" }, "shared") : null,
+          s.archived ? el("span", { class: "chip dim" }, "archived") : null,
+          el("span", { class: "chip dim" }, kb(s.size))));
+      list.append(it);
+    }
+  }
+}
+
+async function open(path) {
+  current = path; render();
+  const main = $("#main"); main.innerHTML = ""; main.append(el("div", { class: "empty" }, "Reading transcript…"));
+  const s = await fetch("/api/session?path=" + encodeURIComponent(path)).then(r => r.json());
+  if (s.error) { main.innerHTML = ""; main.append(el("div", { class: "empty" }, s.error)); return; }
+  const keep = main.dataset.path === path ? main.scrollTop : 0;
+  main.innerHTML = ""; main.dataset.path = path;
+  const m = s.meta, w = el("div", { class: "wrap" });
+  const origin = s.records.length
+    ? s.records.map(r => `${r.profile} (account ${r.account})${r.archived ? ", archived" : ""}`).join("; ")
+    : "No sidebar record in any profile (a CLI session, or the record was removed)";
+  w.append(
+    el("h2", {}, m.title),
+    el("div", { class: "card" }, el("h3", {}, "Origin"),
+      el("dl", {},
+        el("dt", {}, "Account / profile"), el("dd", {}, origin),
+        el("dt", {}, "Project folder"), el("dd", {}, m.cwd || "?"),
+        el("dt", {}, "Git branch"), el("dd", {}, m.branch || "—"),
+        el("dt", {}, "Started from"), el("dd", {}, m.entry || "?"),
+        el("dt", {}, "Active (UTC)"), el("dd", {}, `${when(s.first)}  →  ${when(s.last)}`),
+        el("dt", {}, "Model"), el("dd", {}, Object.keys(s.models).join(", ") || "?"),
+        el("dt", {}, "Session id"), el("dd", {}, m.id),
+        el("dt", {}, "Transcript"), el("dd", {}, m.path))),
+    el("div", { class: "card" }, el("h3", {}, "Summary"),
+      el("div", { class: "stats" },
+        stat(s.stats.prompts, "your prompts"), stat(s.stats.replies, "replies"),
+        stat(s.stats.tools, "tool calls"), stat(Object.keys(s.files).length, "files changed"), stat(kb(m.size), "transcript")),
+      m.first ? el("p", { style: "color:var(--muted);margin:14px 0 0" }, "Started with: ", el("span", { style: "color:var(--text)" }, m.first)) : null,
+      Object.keys(s.files).length ? el("details", { style: "margin-top:10px" }, el("summary", { style: "cursor:pointer;color:var(--muted)" }, "Files changed"),
+        el("ul", { class: "files" }, Object.keys(s.files).sort().map(f => el("li", {}, f)))) : null),
+    sidebarsCard(s, path),
+    carryCard(path),
+  );
+  const chat = el("div", {}), showTools = el("input", { type: "checkbox" });
+  const drawChat = () => {
+    chat.innerHTML = "";
+    for (const i of s.items) {
+      if (i.role === "tool") {
+        if (!showTools.checked) continue;
+        chat.append(el("details", { class: "tool" }, el("summary", {}, "▸ " + i.text), i.result ? el("pre", {}, i.result) : null));
+      } else {
+        chat.append(el("div", { class: "msg " + i.role }, el("div", { class: "who" }, (i.role === "user" ? "You" : "Claude") + "  ·  " + when(i.ts)), i.text));
+      }
+    }
+  };
+  showTools.onchange = drawChat;
+  w.append(el("div", { class: "toolbar" }, el("h3", {}, "Conversation"), el("label", { class: "check" }, showTools, "Show tool calls")), chat);
+  drawChat();
+  main.append(w);
+  main.scrollTop = keep;
+}
+
+let profileInfo = { profiles: [], links: [] };
+
+async function showLinks() {
+  profileInfo = await fetch("/api/profiles").then(r => r.json());
+  const main = $("#main"); main.innerHTML = ""; main.dataset.path = "";
+  const w = el("div", { class: "wrap" },
+    el("h2", {}, "Linked folders"),
+    el("p", { style: "color:var(--muted);margin:0" },
+      "Link a project folder to two or more profiles. When you click Sync, every chat from that folder shows up in all the linked sidebars, and copies that have fallen behind are brought up to the most recently used one. Nothing happens on its own: it only syncs when you click."));
+  const list = el("div", { class: "card" }, el("h3", {}, "Your links"));
+  if (!profileInfo.links.length) list.append(el("p", { style: "color:var(--muted);margin:0" }, "No folders linked yet. Add one below."));
+  for (const l of profileInfo.links) list.append(linkRow(l));
+  w.append(list, addLinkCard(), el("div", { class: "card" }, el("h3", {}, "Good to know"),
+    el("ul", { style: "margin:0;padding-left:18px;color:var(--muted);line-height:1.6" },
+      el("li", {}, "Profiles that are open are skipped, never written to. Quit a profile in DandyPicker first, then sync."),
+      el("li", {}, "Use a chat in one account at a time. Two accounts writing to the same chat at once can corrupt it."),
+      el("li", {}, "Sync after you've worked in one account and before you switch to the other."),
+      el("li", {}, "Nesting comes along: each chat sits under its nearest parent that's also in that sidebar. If the parent isn't there yet, it shows at the top level until a later sync brings the parent."),
+      el("li", {}, "Permission modes, folder trust and connectors aren't copied; each account keeps its own. Pins aren't carried over."),
+      el("li", {}, "Groups are matched by name. A chat that's in a group in one profile and ungrouped in another goes into the same-named group there (made if needed). Sync never ungroups or moves a chat that's already in a group, and flags chats that sit in different groups in each profile."),
+      el("li", {}, "Every record changed or removed is backed up to ~/.claude/session-share/backups first."))));
+  main.append(w);
+}
+
+function linkRow(l) {
+  const planBox = el("div", { class: "plan", style: "display:none" });
+  const row = el("div", { class: "link" },
+    el("div", {}, el("div", { class: "name" }, folderName(l.folder)),
+      el("div", { class: "sub" }, l.folder),
+      el("div", { class: "sub" }, "Profiles: ", l.profiles.join(" ⇄ "), " · last synced ", l.lastSync || "never")),
+    el("div", { class: "actions" },
+      el("button", { onclick: () => preview(l, planBox) }, "Preview"),
+      el("button", { class: "primary", onclick: () => preview(l, planBox, true) }, "Sync…"),
+      el("button", { onclick: async () => {
+        if (!confirm(`Unlink ${folderName(l.folder)}? Chats already shared stay in each sidebar.`)) return;
+        await post("/api/link/remove", { folder: l.folder }); showLinks();
+      } }, "Unlink")),
+    planBox);
+  return row;
+}
+
+async function preview(l, box, thenAsk) {
+  box.style.display = ""; box.innerHTML = ""; box.append(el("p", { style: "margin:0;color:var(--muted)" }, "Working out what would change…"));
+  const p = await fetch("/api/link/plan?folder=" + encodeURIComponent(l.folder)).then(r => r.json());
+  box.innerHTML = "";
+  if (p.error) { box.append(el("p", { class: "notice" }, p.error)); return; }
+  const item = x => el("li", {}, el("b", {}, x.title), ` → ${x.profile}` + (x.from ? ` (from ${x.from})` : "") +
+    (x.nestTitle ? `, nested under “${x.nestTitle}”` : (x.nestUnder === null && "nestUnder" in x ? ", top level" : "")) + (x.why ? ` — ${x.why}` : ""));
+  if (p.running.length) box.append(el("div", { class: "warn" }, `${p.running.join(" and ")} ${p.running.length > 1 ? "are" : "is"} open, so ${p.running.length > 1 ? "they" : "it"} will be skipped. Quit ${p.running.length > 1 ? "them" : "it"} in DandyPicker to include ${p.running.length > 1 ? "them" : "it"}.`));
+  box.append(el("h4", {}, `Add to sidebar: ${p.add.length}`), p.add.length ? el("ul", {}, p.add.map(item)) : el("div", { style: "color:var(--muted)" }, "Nothing to add."));
+  box.append(el("h4", {}, `Bring up to date: ${p.update.length}`), p.update.length ? el("ul", {}, p.update.map(item)) : el("div", { style: "color:var(--muted)" }, "Nothing behind."));
+  const gitem = x => el("li", {}, el("b", {}, x.title), ` → “${x.group}” in ${x.profile}` + (x.create ? " (new group)" : ""));
+  if (p.group?.length) box.append(el("h4", {}, `Put in groups: ${p.group.length}`), el("ul", {}, p.group.map(gitem)));
+  if (p.renest?.length) box.append(el("h4", {}, `Fix nesting: ${p.renest.length}`), el("ul", {}, p.renest.map(item)));
+  if (p.skipped.length) box.append(el("h4", {}, `Skipped: ${p.skipped.length}`), el("ul", {}, p.skipped.map(item)));
+  box.append(el("div", { style: "color:var(--muted);margin-top:6px" }, `${p.inStep} shared chat(s) already in step.`));
+  const n = p.add.length + p.update.length + (p.renest?.length || 0) + (p.group?.length || 0);
+  if (!n) return;
+  const go = el("button", { class: "primary", style: "margin-top:10px" }, `Sync now (${n} change${n > 1 ? "s" : ""})`);
+  go.onclick = async () => {
+    go.disabled = true; go.textContent = "Syncing…";
+    const r = await post("/api/link/sync", { folder: l.folder }).then(r => r.json());
+    box.innerHTML = "";
+    if (r.error) { box.append(el("p", { class: "notice" }, r.error)); return; }
+    box.append(el("p", { class: "ok", style: "margin:0" }, `Done: ${r.added.length} added, ${r.updated.length} brought up to date` +
+      (r.renested.length ? `, ${r.renested.length} re-nested` : "") +
+      (r.grouped.length ? `, ${r.grouped.length} put in groups` + (r.groupsMade.length ? ` (new: ${r.groupsMade.join(", ")})` : "") : "") + "." +
+      (r.added.length ? " Open the other profile and they're in its sidebar." : "")));
+    if (r.failed.length) box.append(el("h4", {}, "Didn't work"), el("ul", {}, r.failed.map(x => el("li", {}, (x.title || x.appSessionId) + " — " + x.why))));
+    if (r.skipped.length) box.append(el("h4", {}, "Skipped"), el("ul", {}, r.skipped.map(item)));
+    refreshList(); loadProfiles();
+  };
+  box.append(go);
+  if (thenAsk) go.scrollIntoView({ block: "nearest" });
+}
+
+function addLinkCard() {
+  const folders = [...new Set(all.map(s => s.cwd).filter(Boolean))].sort((a, b) => folderName(a).localeCompare(folderName(b)));
+  const sel = el("select", {}, el("option", { value: "" }, "Choose a project folder…"),
+    ...folders.map(f => el("option", { value: f }, `${folderName(f)}  —  ${f}`)));
+  const proj = $("#proj").value; if (proj && folders.includes(proj)) sel.value = proj;
+  const boxes = profileInfo.profiles.map(p => {
+    const cb = el("input", { type: "checkbox", value: p.name }); cb.checked = true;
+    return el("label", {}, cb, `${p.name} (account ${p.account})`);
+  });
+  const msg = el("p", { class: "notice", style: "margin:6px 0 0" });
+  return el("div", { class: "card" }, el("h3", {}, "Link a folder"), sel, el("div", { class: "checks" }, boxes),
+    el("button", { class: "primary", onclick: async () => {
+      const profiles = boxes.map(b => b.querySelector("input")).filter(i => i.checked).map(i => i.value);
+      const r = await post("/api/link/add", { folder: sel.value, profiles }).then(r => r.json());
+      if (r.error) { msg.textContent = r.error; return; }
+      showLinks();
+    } }, "Link folder"), msg);
+}
+
+function sidebarsCard(s, path) {
+  const card = el("div", { class: "card" }, el("h3", {}, "Sidebars (share the real session)"));
+  if (!s.appSessionId) {
+    card.append(el("p", { style: "color:var(--muted);margin:0" }, "This session has no sidebar record in any profile (it was started from a terminal, or its record was removed), so there is nothing to share. Use a handoff below instead."));
+    return card;
+  }
+  card.append(el("p", { style: "color:var(--muted);margin:0 0 8px" },
+    "Both accounts read the same transcript, so sharing puts this exact chat in another profile's sidebar. Either account can then read it and carry on in it."));
+  if (s.openIn.length)
+    card.append(el("div", { class: "warn" }, `Open right now in ${s.openIn.join(" and ")}. Don't open it in a second account at the same time: two accounts writing to one chat at once can corrupt it. Use one at a time, and Sync after switching.`));
+  const msg = el("p", { style: "margin:8px 0 0" });
+  const act = async (url, body, okText) => {
+    msg.className = ""; msg.textContent = "Working…";
+    const r = await post(url, body).then(r => r.json());
+    if (r.error) { msg.className = "notice"; msg.textContent = r.error; return; }
+    flash = typeof okText === "function" ? okText(r) : okText;
+    await refreshList(); loadProfiles(); open(path);
+  };
+  const tbl = el("table", { class: "side" });
+  for (const p of s.profiles) {
+    const rec = s.records.find(r => r.profile === p.name);
+    const added = s.added.includes(p.name);
+    let state, btn = null;
+    if (rec && added) {
+      state = "In sidebar (shared here by this tool)";
+      btn = el("button", { title: p.running ? `Close ${p.name} first` : "",
+        onclick: () => confirm(`Remove this chat from ${p.name}'s sidebar? The chat itself and the other sidebar keep it; a backup of the record is kept.`) &&
+          act("/api/unshare", { appSessionId: s.appSessionId, profile: p.name }, `Removed from ${p.name}.`) }, "Remove from " + p.name);
+    } else if (rec) {
+      state = "In sidebar (original)" + (rec.archived ? ", archived" : "");
+    } else {
+      state = "Not in sidebar";
+      btn = el("button", { class: "primary", title: p.running ? `Close ${p.name} first` : "",
+        onclick: () => act("/api/share", { appSessionId: s.appSessionId, to: p.name },
+          r => `Shared to ${p.name}. Open ${p.name} and it's in the sidebar under ${folderName(s.meta.cwd)}.`) }, "Share to " + p.name);
+    }
+    if (btn) btn.disabled = p.running;
+    tbl.append(el("tr", {},
+      el("td", {}, el("b", {}, p.name), el("div", { style: "color:var(--muted);font-size:12px" }, `account ${p.account} · ${p.running ? "open" : "closed"}`)),
+      el("td", {}, state),
+      el("td", {}, btn, p.running && btn ? el("div", { style: "color:var(--muted);font-size:12px;margin-top:4px" }, `Quit ${p.name} first`) : null)));
+  }
+  card.append(tbl);
+  if (s.records.length > 1)
+    card.append(el("div", { class: "actions", style: "margin-top:10px" },
+      el("button", { onclick: () => act("/api/sync", { appSessionId: s.appSessionId },
+        r => r.note || (r.updated.length ? `Updated ${r.updated.join(", ")} from ${r.source}.` : "Already in step.") + (r.skipped?.length ? ` Skipped: ${r.skipped.join(", ")}.` : "")) },
+        "Sync now"),
+      el("span", { style: "color:var(--muted);font-size:12px;align-self:center" }, "Brings the other sidebar up to date after you've used it in one account.")));
+  if (flash) { msg.className = "ok"; msg.textContent = flash; flash = ""; }
+  card.append(msg);
+  return card;
+}
+
+async function refreshList() {
+  const r = await fetch("/api/sessions").then(r => r.json());
+  all = r.sessions; render();
+}
+
+function stat(v, label) { return el("div", { class: "stat" }, el("b", {}, v), el("span", {}, label)); }
+
+function carryCard(path) {
+  const out = el("div");
+  const go = async (ai, btn) => {
+    btns.forEach(b => b.disabled = true);
+    out.innerHTML = ""; out.append(el("p", { style: "color:var(--muted)" }, ai ? "Writing the handoff and asking Claude for a summary (can take a minute)…" : "Writing the handoff…"));
+    const r = await fetch("/api/handoff", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, ai }) }).then(r => r.json());
+    btns.forEach(b => b.disabled = false);
+    out.innerHTML = "";
+    if (r.error) { out.append(el("p", { class: "notice" }, "Couldn't make the handoff: " + r.error)); return; }
+    const ta = el("textarea", {}); ta.value = r.prompt;
+    const copied = el("span", { class: "ok" });
+    out.append(
+      el("p", { class: "ok" }, "Handoff saved: ", el("code", {}, r.file)),
+      ta,
+      el("div", { class: "actions", style: "margin-top:8px" },
+        el("button", { class: "primary", onclick: async () => { await navigator.clipboard.writeText(ta.value); copied.textContent = "  Copied."; } }, "Copy prompt"),
+        el("button", { onclick: () => post("/api/reveal", { file: r.file }) }, "Show handoff file"),
+        copied),
+      el("ol", { class: "steps" },
+        el("li", {}, "In DandyPicker, open the profile you're moving to."),
+        el("li", {}, "Start a ", el("b", {}, "new session"), " in ", el("b", {}, r.cwd || "the project folder"), "."),
+        el("li", {}, "Paste the prompt and send it. Claude reads the handoff and picks up where you left off.")));
+  };
+  const btns = [
+    el("button", { class: "primary", onclick: e => go(false, e.target) }, "Make handoff"),
+    el("button", { onclick: e => go(true, e.target), title: "Runs `claude -p` with your Claude Code CLI login (uses a little of its plan)" }, "Make handoff + AI summary"),
+    el("button", { onclick: () => post("/api/reveal", { file: path }) }, "Show transcript file"),
+  ];
+  return el("div", { class: "card" }, el("h3", {}, "Carry over to another account"),
+    el("p", { style: "color:var(--muted);margin:0 0 10px" }, "Writes a handoff note (what you asked, files changed, where it ended) to ~/.claude/handoffs and gives you a prompt to paste into a new session on the other account."),
+    el("div", { class: "actions" }, btns), out);
+}
+
+function post(url, body) { return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+
+["#q", "#proj", "#prof", "#arch", "#onlyShared"].forEach(s => $(s).addEventListener("input", render));
+$("#linksBtn").onclick = () => { current = null; render(); showLinks(); };
+load().then(showLinks);
+</script>
+</body>
+</html>
