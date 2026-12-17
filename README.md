@@ -38,6 +38,7 @@ Run Claude Desktop with more than one account at the same time, e.g. work and pe
 - **Several accounts at once.** Each profile is its own Claude Desktop with its own data folder, so work and personal run side by side, each signed in.
 - **Each profile is a plant.** It grows from the profile's name and folder: the seeds spell them out, and no two plants grow alike.
 - **Plan usage at a glance, if you want it.** Opt in to see each profile's session and weekly usage as rings round its flower.
+- **Sessions across accounts.** Read any Claude Code chat from any profile, put it in another profile's sidebar, or link a project folder so its chats sync between profiles when you click.
 - **Sign-in hand-off.** It catches the `claude://` sign-in link from your clipboard and sends it to the profile that asked.
 
 ## How it works
@@ -98,6 +99,33 @@ none to show, the profile says "Usage unavailable" with the reason.
 
 To see the rings with made-up numbers, without reading any sign-in, start
 `DandyPicker.exe --demo-usage`. The setting is saved in `settings.json`.
+
+## Sessions
+
+**Sessions** in the corner (or **Its sessions...** in a profile's ⋯ menu)
+lists every Claude Code chat on this PC, from every profile: where it came
+from, a summary, what it changed, and the whole conversation.
+
+Every profile reads chats from the same `~\.claude\projects` folder; only the
+small record that puts a chat in a sidebar belongs to one account. So
+**Share to** writes that record into another profile, and the same chat then
+shows in both sidebars, where either account can read it and carry on.
+**Linked folders** do that for a whole project: link a folder to two or more
+profiles, and **Sync** puts every chat from it in all of their sidebars, brings
+copies up to the most recently used one, keeps the nesting, and fills in
+same-named groups. Nothing syncs on its own.
+
+- It only writes to a profile that's closed (Claude reads its list when it
+  starts and could overwrite the change), and backs up every record or
+  settings file it changes to `~\.claude\session-share\backups` first.
+- Permission modes, folder trust and connectors aren't copied; each account
+  keeps its own. It never removes a chat's original record.
+- Use a chat in one account at a time: two accounts writing to the same chat at
+  once can corrupt it.
+
+For a fresh start instead, **Make handoff** writes a note (what you asked,
+files changed, where it ended) to `~\.claude\handoffs` with a prompt to paste
+into a new session; **+ AI summary** adds a written summary from `claude -p`.
 
 ## Signing a new profile in
 

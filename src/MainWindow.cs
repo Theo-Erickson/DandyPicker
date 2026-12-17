@@ -53,7 +53,9 @@ namespace DandyPicker
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             usageBtn = Ui.IconBtn("gauge", "", ToggleUsage, "BtnPillOutline", "Text");
             var plant = Ui.IconBtn("plus", "Plant a profile", AddProfile, "BtnPillOutline", "Text");
-            var buttons = Ui.Row(8, usageBtn, plant);
+            var sessions = Ui.IconBtn("chats", "Sessions", () => SessionsWindow.Show(this), "BtnPillOutline", "Text");
+            sessions.Tip("Every Claude Code chat from every profile: read one, share it into another profile's sidebar, or link a project folder to keep in sync");
+            var buttons = Ui.Row(8, usageBtn, sessions, plant);
             buttons.VerticalAlignment = VerticalAlignment.Bottom;
             DockPanel.SetDock(buttons, Dock.Right);
             head.Children.Add(buttons);
@@ -286,6 +288,7 @@ namespace DandyPicker
             };
             item("edit", "Customize...", delegate { CustomizeProfile(p); }, null);
             if (!Profiles.IsDefault(p)) item("link", "Send sign-in link...", delegate { SendLink(p, null); }, null);
+            item("chats", "Its sessions...", delegate { SessionsWindow.Show(this, p.name); }, null);
             item("folder", "Open data folder", delegate { OpenFolder(p); }, null);
             item("shortcut", "Desktop shortcut", delegate { CreateShortcut(p); }, null);
             if (!Profiles.IsDefault(p))

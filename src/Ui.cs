@@ -174,6 +174,7 @@ namespace DandyPicker
             { "open", "M5 12h12 M13 7l5 5-5 5" },
             { "front", "M4 7h11v11H4z M9 7V4h11v11h-5" },
             { "gauge", "M4 16a8 8 0 1 1 16 0 M12 16l4.5-5" },
+            { "chats", "M4 5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M16 9h4a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-4-3h-3" },
             { "seed", "M12 22V9 M12 9l-4.5-6 M12 9V2 M12 9l4.5-6 M12 9L6 6 M12 9l6-3" },
         };
 
