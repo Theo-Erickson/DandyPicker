@@ -1,0 +1,73 @@
+# Builds DandyPicker.exe on GitHub's Windows machines with build.cmd, the same script you
+# run locally. The build is one self-contained file: nothing to install.
+#
+# - Every push to main and every pull request: build it, and keep DandyPicker.exe as a
+#   download on the run's page for 14 days (Actions > the run > Artifacts). Catches a broken build.
+# - Pushing a version tag (v2.1.0, ...): build, then publish a GitHub Release for that tag with
+#   DandyPicker.exe attached. Re-pushing a tag replaces the file.
+# - Actions > Build > Run workflow: build by hand. Fill in "Release tag" with a tag that
+#   already exists (like v2.0.0) to publish or update that tag's release with this build.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (optional): an existing tag to publish this build under"
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # to create the release on tag pushes
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      # build.cmd publishes to dist\win-x64 and copies DandyPicker.exe next to it
+      - name: Build
+        shell: cmd
+        run: call build.cmd
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: DandyPicker.exe
+          path: DandyPicker.exe
+          retention-days: 14
+
+  release:
+    # A pushed version tag, or a hand run that names a tag
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: DandyPicker.exe
+          path: assets
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/DandyPicker.exe -R "$REPO" --clobber
+          else
+            # --verify-tag: never make a new tag here, only release one that exists
+            gh release create "$TAG" assets/DandyPicker.exe -R "$REPO" --verify-tag \
+              --title "DandyPicker $TAG" --generate-notes \
+              --notes "Download DandyPicker.exe below and run it, nothing to install. Windows only."
+          fi
