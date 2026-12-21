@@ -18,6 +18,7 @@ namespace DandyPicker
     {
         public bool usage { get; set; }      // off unless the user turns it on (and reads the warning)
         public string skipUpdate { get; set; }   // the update "Not now" was clicked for (UpdateInfo.Key)
+        public string updateChannel { get; set; }   // commits, releases or off; null = Updater.Channel's pick
 
         static readonly string File_ = Path.Combine(AppContext.BaseDirectory, "settings.json");
 

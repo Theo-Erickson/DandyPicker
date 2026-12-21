@@ -4,7 +4,7 @@
 
 <p align="center">
   <img alt="made with: C#" src="https://img.shields.io/badge/made%20with-C%23-ffe08a?style=flat-square&logo=dotnet&logoColor=white">
-  <img alt="version: 2.0.0" src="https://img.shields.io/badge/version-2.0.0-f2c14e?style=flat-square">
+  <img alt="version: 2.1.0" src="https://img.shields.io/badge/version-2.1.0-f2c14e?style=flat-square">
   <img alt="platform: Windows" src="https://img.shields.io/badge/platform-Windows-2a3150?style=flat-square">
   <img alt=".NET: 10" src="https://img.shields.io/badge/.NET-10-512bd4?style=flat-square">
 </p>
@@ -214,16 +214,30 @@ $fs = [IO.File]::Create("$PWD\claude.ico"); [Drawing.Icon]::ExtractAssociatedIco
 
 ## Updating
 
-A `DandyPicker.exe` built in a git checkout (by `build.cmd`) checks for updates
-when it starts and every six hours: it fetches, and offers an update when the
-branch has new commits upstream, or a rebuild when the checkout is newer than
-the .exe (the commit it was built from is stamped into it). **Update...** lists
-what's new and asks first; then it pulls (fast-forward only, so it never merges
-for you), builds as `build.cmd` does, swaps the new .exe in (the running one
-moves aside to `DandyPicker.old.exe` and is deleted on the next start) and
-offers to restart. **Not now** hides it until there's something newer.
-Uncommitted changes are left alone and built in. Output goes to
-`dandypicker-update.log`. A copy that isn't in a checkout never checks.
+**Updates: ... ▾** at the bottom of the Profiles tab picks how DandyPicker keeps
+itself up to date, shows which version and commit it is, and has **Check now**.
+It checks when it starts and every six hours, and changes nothing until you say
+so: a strip offers the update, **Update...** shows what's new and asks first,
+and **Not now** hides it until there's something newer.
+
+- **New releases** (the default for a downloaded .exe): asks GitHub for this
+  repo's newest release and offers it when its version is higher than this
+  .exe's. Updating downloads the release's `DandyPicker.exe` and checks it
+  against the SHA-256 GitHub lists for it.
+- **New commits** (the default for an .exe built in a git checkout with
+  `build.cmd`): fetches, and offers an update when the branch has new commits
+  upstream, or a rebuild when the checkout is newer than the .exe (the commit
+  it was built from is stamped into it). Updating pulls (fast-forward only, so
+  it never merges for you) and builds as `build.cmd` does. Uncommitted changes
+  are left alone and built in.
+- **Off.**
+
+Either way the new .exe takes the old one's place (the running one moves aside
+to `DandyPicker.old.exe`, deleted on the next start) and DandyPicker offers to
+restart. Output goes to `dandypicker-update.log`.
+
+To make a release, raise `<Version>` in `src/DandyPicker.csproj`, commit, and
+push a matching tag (`v2.1.0`); the Build workflow publishes it with the .exe.
 
 ## Development
 

@@ -266,13 +266,18 @@ namespace DandyPicker
             if (upd != null) bottom.Children.Add(upd);
             if (outOfSync.Count > 0) bottom.Children.Add(SyncStrip());
             if (clipLink != null) bottom.Children.Add(LinkStrip());
-            else
+            var foot = new DockPanel();
+            if (clipLink == null)
             {
                 var how = Ui.Btn("How signing in a new profile works", ShowSignInHelp, "BtnLink");
                 how.FontSize = 13;
-                how.HorizontalAlignment = HorizontalAlignment.Right;
-                bottom.Children.Add(how);
+                DockPanel.SetDock(how, Dock.Right);
+                foot.Children.Add(how);
             }
+            var updates = UpdatesLink();
+            updates.HorizontalAlignment = HorizontalAlignment.Left;
+            foot.Children.Add(updates);
+            bottom.Children.Add(foot);
         }
 
         Control PlantItem(Profile p, int index)
@@ -727,15 +732,94 @@ namespace DandyPicker
         // At start, then every six hours ('now': straight away).
         async void CheckForUpdate(bool now)
         {
-            if (checkingUpdate || updating != null || updated || Updater.Root == null) return;
+            string channel = Updater.Channel(settings.updateChannel);
+            if (checkingUpdate || updating != null || updated) return;
+            if (channel == "off") { update = null; Render(); return; }
             if (!now && DateTime.Now - updateCheckedAt < TimeSpan.FromHours(6)) return;
             checkingUpdate = true;
             updateCheckedAt = DateTime.Now;
             UpdateInfo u = null;
-            try { u = await Task.Run(() => Updater.Check()); } catch { }
+            try { u = await Task.Run(() => Updater.Check(channel)); } catch { }
             checkingUpdate = false;
+            if (Updater.Channel(settings.updateChannel) != channel) return;   // switched while checking
             update = u;
             Render();
+        }
+
+        // "Updates: new commits ▾" at the bottom: pick the channel, or check now.
+        Control UpdatesLink()
+        {
+            string channel = Updater.Channel(settings.updateChannel);
+            string label = channel == "commits" ? "new commits" : channel == "releases" ? "new releases" : "off";
+            var b = Ui.Btn("Updates: " + label + (checkingUpdate ? " · checking..." : "") + "  ▾", null, "BtnLink");
+            b.FontSize = 13;
+            b.Tip("DandyPicker " + Updater.Version + (Updater.BuiltCommit != null ? " (commit " + Updater.BuiltCommit.Substring(0, 7) + ")" : ""));
+            b.Click += delegate { ShowUpdatesMenu(b); };
+            return b;
+        }
+
+        void ShowUpdatesMenu(Control anchor)
+        {
+            Action close = null;
+            string channel = Updater.Channel(settings.updateChannel);
+            var list = new StackPanel { MinWidth = 300 };
+            var version = Ui.Text("This is DandyPicker " + Updater.Version + (Updater.BuiltCommit != null ? ", built from " + Updater.BuiltCommit.Substring(0, 7) : ""), 12, "Faint");
+            version.Margin = new Thickness(10, 6, 10, 6);
+            list.Children.Add(version);
+            Action<string, string, string, bool> pick = (value, title, sub, enabled) =>
+            {
+                var tick = Ui.Icon("plus", 14, "Accent", 2);
+                tick.Opacity = 0;
+                if (channel == value) { tick = Ui.Text("✓", 14, "Accent", FontWeights.SemiBold); }
+                tick.Width = 16;
+                var r = Ui.Row(10, tick, Ui.Stack(1, Ui.Text(title, 13, "Text"), Ui.Text(sub, 11.5, "Muted")));
+                r.Margin = new Thickness(0, 5);
+                var b = new Button { Theme = Ui.Theme("Row"), Content = r, IsEnabled = enabled };
+                b.Click += delegate
+                {
+                    close();
+                    settings.updateChannel = value;
+                    settings.skipUpdate = null;
+                    try { settings.Save(); } catch { }
+                    update = null;
+                    Render();
+                    CheckForUpdate(true);
+                };
+                if (!enabled) { ToolTip.SetShowOnDisabled(b, true); b.Tip("Only for a DandyPicker.exe built in a git checkout with build.cmd."); }
+                list.Children.Add(b);
+            };
+            pick("commits", "New commits", "Pull and build every change pushed to the branch", Updater.Root != null);
+            pick("releases", "New releases", "Download each released version from GitHub", true);
+            pick("off", "Off", "Don't check", true);
+            var sep = new Border { Height = 1, Margin = new Thickness(6, 4, 6, 4) };
+            sep.SetResourceReference(Border.BackgroundProperty, "Border");
+            list.Children.Add(sep);
+            var check = new Button { Theme = Ui.Theme("Row"), Content = Ui.Row(10, Ui.Icon("refresh", 16, "Muted"), Ui.Text("Check now", 13, "Text")), IsEnabled = channel != "off" };
+            check.Click += delegate
+            {
+                close();
+                settings.skipUpdate = null;   // asked by hand: show what's there
+                CheckForUpdate(true);
+                Render();
+                WhenChecked();
+            };
+            list.Children.Add(check);
+            var card = Ui.Panel(list, 6, "Panel", "Line");
+            card.Margin = new Thickness(12, 4, 12, 12);
+            card.BoxShadow = Ui.Shadow();
+            close = Ui.ShowPopup(anchor, card, PlacementMode.TopEdgeAlignedLeft);
+        }
+
+        // After "Check now": say so when there's nothing new (an update shows as the strip).
+        async void WhenChecked()
+        {
+            while (checkingUpdate) await Task.Delay(200);
+            var u = update;
+            if (u == null || u.Available || updating != null || updated) return;
+            if (u.Error != null) Dialogs.Info(this, "Couldn't check for updates", u.Error);
+            else Dialogs.Info(this, "DandyPicker is up to date", u.Release
+                ? "This is " + Updater.Version + ". The newest release is " + u.Tag + "."
+                : "This was built from the newest commit on " + u.Upstream + ".");
         }
 
         Control UpdateStrip()
@@ -751,11 +835,20 @@ namespace DandyPicker
             }
             var u = update;
             if (u == null || !u.Available || u.Key == settings.skipUpdate) return null;
-            string head = u.Behind > 0 ? u.Behind + " new change" + (u.Behind > 1 ? "s" : "") + " for DandyPicker on " + u.Upstream
-                : "This DandyPicker is older than your checkout";
-            string sub = u.Changes.Count > 0 ? string.Join(" · ", u.Changes.Take(3).Select(c => c.Contains(' ') ? c.Substring(c.IndexOf(' ') + 1) : c)) + (u.Changes.Count > 3 ? " · ..." : "")
-                : "Rebuild to pick up what's checked out.";
-            var go = Ui.Btn(u.Behind > 0 ? "Update..." : "Rebuild...", AskToUpdate, "BtnPrimary");
+            string head, sub;
+            if (u.Release)
+            {
+                head = "DandyPicker " + u.NewVersion + " is out (this is " + Updater.Version + ")";
+                sub = u.Changes.Count > 0 ? string.Join(" · ", u.Changes.Take(3)) + (u.Changes.Count > 3 ? " · ..." : "") : u.ReleaseName ?? u.Tag;
+            }
+            else
+            {
+                head = u.Behind > 0 ? u.Behind + " new change" + (u.Behind > 1 ? "s" : "") + " for DandyPicker on " + u.Upstream
+                    : "This DandyPicker is older than your checkout";
+                sub = u.Changes.Count > 0 ? string.Join(" · ", u.Changes.Take(3).Select(c => c.Contains(' ') ? c.Substring(c.IndexOf(' ') + 1) : c)) + (u.Changes.Count > 3 ? " · ..." : "")
+                    : "Rebuild to pick up what's checked out.";
+            }
+            var go = Ui.Btn(u.Release || u.Behind > 0 ? "Update..." : "Rebuild...", AskToUpdate, "BtnPrimary");
             var later = Ui.Btn("Not now", delegate
             {
                 settings.skipUpdate = u.Key;   // asks again once there's something newer
@@ -771,6 +864,22 @@ namespace DandyPicker
             var u = update;
             if (u == null) return;
             var msg = new System.Text.StringBuilder();
+            if (u.Release)
+            {
+                msg.Append("DandyPicker downloads ").Append(u.Tag).Append(" from github.com/").Append(Updater.Repo).Append(", checks it, and puts it in place of this DandyPicker.exe (").Append(Updater.Version).Append(").\n");
+                if (u.Changes.Count > 0)
+                {
+                    msg.Append("\nWhat's new:\n");
+                    foreach (var c in u.Changes.Take(10)) msg.Append("•  ").Append(c).Append('\n');
+                }
+                if (!Dialogs.Ask(this, "Update to " + u.NewVersion + "?", msg.ToString().TrimEnd(), "Download and update", "Cancel", true)) return;
+            }
+            else if (!AskToBuild(u, msg)) return;
+            await RunUpdate(u);
+        }
+
+        bool AskToBuild(UpdateInfo u, System.Text.StringBuilder msg)
+        {
             if (u.Behind > 0) msg.Append("DandyPicker pulls ").Append(u.Behind).Append(" new commit").Append(u.Behind > 1 ? "s" : "").Append(" into ").Append(u.Root).Append(" (fast-forward only), ");
             else msg.Append("The checkout at ").Append(u.Root).Append(" is newer than this .exe. DandyPicker ");
             msg.Append("builds it as build.cmd does, and puts the new DandyPicker.exe in place. Building takes a minute and needs the .NET 10 SDK.\n");
@@ -783,11 +892,14 @@ namespace DandyPicker
             if (u.Behind > 0 && u.Ahead > 0)
             {
                 Dialogs.Info(this, "Can't update by itself", u.Branch + " has " + u.Ahead + " commit(s) of its own that " + u.Upstream + " doesn't have, so it can't simply move forward. Merge or rebase it yourself, then build with build.cmd.");
-                return;
+                return false;
             }
             if (u.Dirty > 0) msg.Append("\n").Append(u.Dirty).Append(" file(s) in the checkout have changes that aren't committed. They stay as they are and are built in too.\n");
-            if (!Dialogs.Ask(this, u.Behind > 0 ? "Update DandyPicker?" : "Rebuild DandyPicker?", msg.ToString().TrimEnd(), u.Behind > 0 ? "Update and rebuild" : "Rebuild", "Cancel", true)) return;
+            return Dialogs.Ask(this, u.Behind > 0 ? "Update DandyPicker?" : "Rebuild DandyPicker?", msg.ToString().TrimEnd(), u.Behind > 0 ? "Update and rebuild" : "Rebuild", "Cancel", true);
+        }
 
+        async Task RunUpdate(UpdateInfo u)
+        {
             string err = null;
             updating = "Starting the update...";
             Render();

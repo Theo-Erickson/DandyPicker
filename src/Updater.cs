@@ -8,24 +8,30 @@ using System.Text;
 
 namespace DandyPicker
 {
-    // Updating a DandyPicker.exe that was built from a git checkout (build.cmd puts it in the repo
-    // folder). It checks whether the branch has new commits upstream, or whether the .exe was built
-    // from an older commit than the one checked out, and, only when asked, pulls (fast-forward only),
-    // builds as build.cmd does, and swaps the new .exe in. A running .exe can't be overwritten but can
-    // be renamed, so the old one moves aside to DandyPicker.old.exe and is deleted on the next start.
-    // A copy that isn't in a checkout (a download, a dev build) never checks.
+    // Keeping DandyPicker.exe up to date, two ways (the "channel", picked on the main view):
+    //   commits:  for an .exe built in a git checkout (build.cmd puts it in the repo folder). New
+    //             commits upstream, or a checkout newer than the .exe, are pulled (fast-forward only)
+    //             and built as build.cmd does.
+    //   releases: the newest GitHub release of Repo, if its version is higher than this .exe's. Its
+    //             DandyPicker.exe is downloaded (and checked against the SHA-256 GitHub gives).
+    // Nothing changes until the user says so. A running .exe can't be overwritten but can be renamed,
+    // so the old one moves aside to DandyPicker.old.exe and is deleted on the next start.
 
     public class UpdateInfo
     {
-        public string Root, Branch, Upstream, Head, Built, Error;
+        public string Root, Branch, Upstream, Head, Built, Error, Remote;
         public int Behind, Ahead, Dirty;
-        public List<string> Changes = new List<string>();   // "abc1234 subject", newest first
+        public List<string> Changes = new List<string>();   // commits: "abc1234 subject", newest first; releases: note lines
 
-        // New commits to pull, or the .exe is older than what's checked out.
-        public bool Available { get { return Error == null && (Behind > 0 || Stale); } }
-        public bool Stale { get { return Built != null && Head != null && !string.Equals(Built, Head, StringComparison.OrdinalIgnoreCase); } }
-        public string Key { get { return (Upstream ?? "") + "@" + (Behind > 0 ? Remote : Head); } }   // what "Not now" skips
-        public string Remote;
+        // releases
+        public bool Release;
+        public string Tag, ReleaseName, ReleaseUrl, AssetUrl, AssetSha256;
+        public Version NewVersion;
+
+        // New commits to pull, the .exe is older than what's checked out, or a newer release.
+        public bool Available { get { return Error == null && (Release ? NewVersion != null : Behind > 0 || Stale); } }
+        public bool Stale { get { return !Release && Built != null && Head != null && !string.Equals(Built, Head, StringComparison.OrdinalIgnoreCase); } }
+        public string Key { get { return Release ? "release@" + Tag : (Upstream ?? "") + "@" + (Behind > 0 ? Remote : Head); } }   // what "Not now" skips
     }
 
     public static class Updater
@@ -33,6 +39,35 @@ namespace DandyPicker
         static readonly string Exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DandyPicker.exe");
         static string OldExe { get { return Path.Combine(Path.GetDirectoryName(Exe), "DandyPicker.old.exe"); } }
         public static string LogFile { get { return Path.Combine(AppContext.BaseDirectory, "dandypicker-update.log"); } }
+
+        // Where releases come from. DANDYPICKER_RELEASES_URL points tests at another
+        // ".../releases/latest" address.
+        public const string Repo = "Theo-Erickson/DandyPicker";
+        static string LatestUrl { get { return Environment.GetEnvironmentVariable("DANDYPICKER_RELEASES_URL") ?? "https://api.github.com/repos/" + Repo + "/releases/latest"; } }
+
+        // This .exe's version, as three numbers.
+        public static Version Version
+        {
+            get
+            {
+                var v = typeof(Updater).Assembly.GetName().Version ?? new Version(0, 0, 0);
+                return new Version(v.Major, v.Minor, Math.Max(0, v.Build));
+            }
+        }
+
+        // The channel to use: what the user picked, else commits for a checkout and releases otherwise.
+        public static string Channel(string picked)
+        {
+            if (picked == "off" || picked == "releases") return picked;
+            if (picked == "commits" && Root != null) return "commits";
+            return Root != null ? "commits" : "releases";
+        }
+
+        public static UpdateInfo Check(string channel)
+        {
+            if (channel == "off") return null;
+            return channel == "releases" ? CheckRelease() : Check();
+        }
 
         // The checkout this .exe sits in, or null.
         public static string Root
@@ -95,14 +130,113 @@ namespace DandyPicker
             return u;
         }
 
-        // Pulls (if behind), builds, and swaps the new .exe in. 'step' reports progress. Throws with
-        // what went wrong; the full output is in LogFile.
+        // ================================================================ releases
+
+        static System.Net.Http.HttpClient Http()
+        {
+            var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            h.DefaultRequestHeaders.UserAgent.ParseAdd("DandyPicker/" + Version);
+            h.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            return h;
+        }
+
+        static Version ParseTag(string tag)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tag ?? "", @"^v?(\d+)\.(\d+)(?:\.(\d+))?$");
+            if (!m.Success) return null;
+            return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0);
+        }
+
+        // The newest release, if it's newer than this .exe. Only asks GitHub; changes nothing.
+        public static UpdateInfo CheckRelease()
+        {
+            var u = new UpdateInfo { Release = true, Root = Root };
+            try
+            {
+                string json;
+                using (var h = Http())
+                {
+                    var r = h.GetAsync(LatestUrl).GetAwaiter().GetResult();
+                    if ((int)r.StatusCode == 404) throw new InvalidOperationException("There are no releases yet.");
+                    if (!r.IsSuccessStatusCode) throw new InvalidOperationException("GitHub said " + (int)r.StatusCode + " " + r.ReasonPhrase + ".");
+                    json = r.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                }
+                var o = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
+                u.Tag = (string)o?["tag_name"];
+                u.ReleaseName = (string)o?["name"];
+                u.ReleaseUrl = (string)o?["html_url"];
+                var v = ParseTag(u.Tag);
+                if (v == null) throw new InvalidOperationException("The newest release, " + u.Tag + ", has no version number.");
+                foreach (var a in o["assets"] as System.Text.Json.Nodes.JsonArray ?? new System.Text.Json.Nodes.JsonArray())
+                {
+                    if (!string.Equals((string)a?["name"], "DandyPicker.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    u.AssetUrl = (string)a["browser_download_url"];
+                    string digest = (string)a["digest"];
+                    if (digest != null && digest.StartsWith("sha256:")) u.AssetSha256 = digest.Substring(7);
+                }
+                if (v <= Version) return u;   // nothing newer
+                if (u.AssetUrl == null) throw new InvalidOperationException("Release " + u.Tag + " has no DandyPicker.exe to download.");
+                u.NewVersion = v;
+                // the release notes' lines, without headings, bullets or the changelog link
+                u.Changes = ((string)o["body"] ?? "").Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("#"))
+                    .Select(l => l.TrimStart('*', '-', ' ').Trim())
+                    .Where(l => l.Length > 0 && !l.StartsWith("Full Changelog") && !l.StartsWith("*Full Changelog")).Take(15).ToList();
+            }
+            catch (Exception e) { u.Error = e.Message; }
+            return u;
+        }
+
+        static void ApplyRelease(UpdateInfo u, Action<string> step, StringBuilder log)
+        {
+            string fresh = Path.Combine(Path.GetDirectoryName(Exe), "DandyPicker.new.exe");
+            step("Downloading DandyPicker " + u.NewVersion + "...");
+            log.Append("download ").Append(u.AssetUrl).Append('\n');
+            try
+            {
+                using (var h = Http())
+                using (var r = h.GetAsync(u.AssetUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+                {
+                    if (!r.IsSuccessStatusCode) throw new InvalidOperationException("The download failed: " + (int)r.StatusCode + " " + r.ReasonPhrase + ".");
+                    using (var src = r.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (var dst = File.Create(fresh))
+                        src.CopyTo(dst);
+                }
+                string sha;
+                using (var f = File.OpenRead(fresh)) sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f)).ToLowerInvariant();
+                log.Append("sha256 ").Append(sha).Append('\n');
+                if (u.AssetSha256 != null && !string.Equals(sha, u.AssetSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The download doesn't match the checksum GitHub lists for it, so it wasn't used.");
+                var info = FileVersionInfo.GetVersionInfo(fresh);
+                if (info.ProductName != "DandyPicker") throw new InvalidOperationException("The download isn't a DandyPicker.exe, so it wasn't used.");
+                step("Putting the new version in place...");
+                Swap(fresh);
+            }
+            finally { try { if (File.Exists(fresh)) File.Delete(fresh); } catch { } }
+        }
+
+        static void Swap(string newExe)
+        {
+            CleanUp();
+            File.Move(Exe, OldExe);
+            try { File.Copy(newExe, Exe); }
+            catch
+            {
+                try { File.Move(OldExe, Exe); } catch { }
+                throw;
+            }
+        }
+
+        // ================================================================ applying
+
+        // Pulls (if behind) and builds, or downloads the release, then swaps the new .exe in. 'step'
+        // reports progress. Throws with what went wrong; the full output is in LogFile.
         public static void Apply(UpdateInfo u, Action<string> step)
         {
             var log = new StringBuilder();
-            log.Append(DateTime.Now).Append("  updating ").Append(u.Root).Append('\n');
+            log.Append(DateTime.Now).Append("  updating ").Append(Exe).Append(u.Release ? " to release " + u.Tag : " from " + u.Root).Append('\n');
             try
             {
+                if (u.Release) { ApplyRelease(u, step, log); log.Append("done\n\n"); return; }
                 if (u.Behind > 0)
                 {
                     if (u.Ahead > 0) throw new InvalidOperationException(u.Branch + " has " + u.Ahead + " commit(s) that " + u.Upstream + " doesn't, so it can't simply move forward. Merge or rebase it yourself first.");
@@ -120,14 +254,7 @@ namespace DandyPicker
                 if (!File.Exists(built)) throw new InvalidOperationException("The build finished but " + built + " isn't there.");
 
                 step("Putting the new version in place...");
-                CleanUp();
-                File.Move(Exe, OldExe);
-                try { File.Copy(built, Exe); }
-                catch
-                {
-                    try { File.Move(OldExe, Exe); } catch { }
-                    throw;
-                }
+                Swap(built);
                 log.Append("done\n\n");
             }
             catch (Exception e)
