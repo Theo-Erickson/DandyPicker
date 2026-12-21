@@ -17,6 +17,7 @@ namespace DandyPicker
     public class Settings
     {
         public bool usage { get; set; }      // off unless the user turns it on (and reads the warning)
+        public string skipUpdate { get; set; }   // the update "Not now" was clicked for (UpdateInfo.Key)
 
         static readonly string File_ = Path.Combine(AppContext.BaseDirectory, "settings.json");
 

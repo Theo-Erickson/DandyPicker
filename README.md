@@ -38,7 +38,8 @@ Run Claude Desktop with more than one account at the same time, e.g. work and pe
 - **Several accounts at once.** Each profile is its own Claude Desktop with its own data folder, so work and personal run side by side, each signed in.
 - **Each profile is a plant.** It grows from the profile's name and folder: the seeds spell them out, and no two plants grow alike.
 - **Plan usage at a glance, if you want it.** Opt in to see each profile's session and weekly usage as rings round its flower.
-- **Sessions across accounts.** Read any Claude Code chat from any profile, put it in another profile's sidebar, or link a project folder so its chats sync between profiles when you click.
+- **Sessions across accounts.** Read any Claude Code chat from any profile, put it in another profile's sidebar, keep the copies in sync on their own, or link a project folder so its chats sync between profiles when you click.
+- **A way back.** Unarchive a chat, or restore one deleted in Claude for up to 30 days.
 - **Sign-in hand-off.** It catches the `claude://` sign-in link from your clipboard and sends it to the profile that asked.
 
 ## How it works
@@ -52,6 +53,8 @@ and launches each with the right folder.
 Each profile is a plant: a dandelion on a stem, growing from a patch of soil
 with circuit-board roots. When the window opens they grow in one after another.
 
+- **✕** next to a running profile closes its Claude, after asking (so does
+  **Close Claude** in its ⋯ menu).
 - **Open**: start a profile. A running one shows **Show window** instead,
   which brings it to the front. While it runs, its frame glows, and white dots
   run down its roots and leave as little packets of its own bits. When it
@@ -102,9 +105,12 @@ To see the rings with made-up numbers, without reading any sign-in, start
 
 ## Sessions
 
-**Sessions** in the corner (or **Its sessions...** in a profile's ⋯ menu)
-lists every Claude Code chat on this PC, from every profile: where it came
-from, a summary, what it changed, and the whole conversation.
+The **Sessions** tab (or **Its sessions...** in a profile's ⋯ menu) lists
+every Claude Code chat on this PC, from every profile: where it came from, a
+summary, what it changed, and the whole conversation. Picking a profile narrows
+the project list to that profile's projects. **Refresh** (or F5) checks again
+which profiles and chats are open and re-reads the chats; clicking an open
+profile's pill closes it.
 
 Every profile reads chats from the same `~\.claude\projects` folder; only the
 small record that puts a chat in a sidebar belongs to one account. So
@@ -113,7 +119,26 @@ shows in both sidebars, where either account can read it and carry on.
 **Linked folders** do that for a whole project: link a folder to two or more
 profiles, and **Sync** puts every chat from it in all of their sidebars, brings
 copies up to the most recently used one, keeps the nesting, and fills in
-same-named groups. Nothing syncs on its own.
+same-named groups. Linked folders only sync when you click.
+
+**Out of sync** lists every chat in two or more sidebars whose copies have
+drifted apart, and which profile is behind; the Profiles tab shows a strip when
+there are any. Tick **Keep in sync automatically** on a chat and DandyPicker
+brings the copies behind up to date by itself, once a minute and whenever a
+profile closes, as soon as the profiles behind are closed. Open profiles are
+never written to.
+
+**Unarchive in** (on a chat's Sidebars card) puts an archived chat back in a
+profile's sidebar. **Recently deleted** brings back chats deleted in Claude.
+Claude can't be stopped from deleting one, so while DandyPicker runs it keeps a
+copy of every sidebar record and a hard link to every transcript (a second name
+for the same file: no extra space while the original is there) in
+`~\.claude\session-share\keep`. When a chat's record goes and Claude's
+`deleted_` marker appears, it's listed for 30 days (or 7 to 90, or off), with
+**Restore**, **Read** and **Delete now**. Restoring puts the record and
+transcript back and removes the marker. A chat made and deleted while
+DandyPicker wasn't running can't be kept, and a deleted chat's transcript keeps
+using disk space until it's let go.
 
 - It only writes to a profile that's closed (Claude reads its list when it
   starts and could overwrite the change), and backs up every record or
@@ -186,6 +211,19 @@ Add-Type -AssemblyName System.Drawing
 $exe = Join-Path (Get-AppxPackage Claude).InstallLocation 'app\Claude.exe'
 $fs = [IO.File]::Create("$PWD\claude.ico"); [Drawing.Icon]::ExtractAssociatedIcon($exe).Save($fs); $fs.Close()
 ```
+
+## Updating
+
+A `DandyPicker.exe` built in a git checkout (by `build.cmd`) checks for updates
+when it starts and every six hours: it fetches, and offers an update when the
+branch has new commits upstream, or a rebuild when the checkout is newer than
+the .exe (the commit it was built from is stamped into it). **Update...** lists
+what's new and asks first; then it pulls (fast-forward only, so it never merges
+for you), builds as `build.cmd` does, swaps the new .exe in (the running one
+moves aside to `DandyPicker.old.exe` and is deleted on the next start) and
+offers to restart. **Not now** hides it until there's something newer.
+Uncommitted changes are left alone and built in. Output goes to
+`dandypicker-update.log`. A copy that isn't in a checkout never checks.
 
 ## Development
 

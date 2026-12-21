@@ -27,6 +27,16 @@ namespace DandyPicker
 
         public static string LogPath { get { return Path.Combine(AppContext.BaseDirectory, "dandypicker-error.log"); } }
 
+        static bool restart;
+
+        // Closes DandyPicker and starts the .exe again (after an update). The new copy starts once
+        // this one has let go of the single-instance lock.
+        public static void Restart(Window main)
+        {
+            restart = true;
+            main.Close();
+        }
+
         [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -50,6 +60,7 @@ namespace DandyPicker
                     .UsePlatformDetect()
                     .With(new Win32PlatformOptions { OverlayPopups = true })
                     .SetupWithoutStarting();
+                Updater.CleanUp();   // the .exe an update moved aside
                 Dispatcher.UIThread.UnhandledException += (s, e) =>
                 {
                     Report(e.Exception);
@@ -67,6 +78,10 @@ namespace DandyPicker
                 {
                     Report(e);
                 }
+            }
+            if (restart)
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = true }); } catch { }
             }
         }
 

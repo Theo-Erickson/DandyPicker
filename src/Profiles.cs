@@ -131,6 +131,31 @@ namespace DandyPicker
             });
         }
 
+        // Quits the profile's Claude. Its windows are asked to close first; Claude keeps running in
+        // the tray after that, so whatever is still running a few seconds later is ended, with its
+        // child processes (the Claude Code chats it runs). Returns false if it was still running.
+        public static bool Close(Profile p)
+        {
+            string dir = DataDirOf(p).TrimEnd('\\');
+            var pids = new List<int>();
+            foreach (var kv in RunningProcesses())
+                if (string.Equals(kv.Value, dir, StringComparison.OrdinalIgnoreCase)) pids.Add(kv.Key);
+            var procs = new List<Process>();
+            foreach (int id in pids) { try { procs.Add(Process.GetProcessById(id)); } catch { } }
+            foreach (var pr in procs) { try { pr.CloseMainWindow(); } catch { } }
+            foreach (var pr in procs)
+            {
+                try
+                {
+                    if (!pr.WaitForExit(3000)) { pr.Kill(true); pr.WaitForExit(5000); }
+                }
+                catch { }
+            }
+            bool gone = true;
+            foreach (var pr in procs) { try { pr.Refresh(); if (!pr.HasExited) gone = false; } catch { } pr.Dispose(); }
+            return gone;
+        }
+
         // The folder Claude really uses for the profile, or null if it doesn't exist yet.
         public static string RealFolder(Profile p)
         {

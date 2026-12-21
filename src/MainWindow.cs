@@ -33,6 +33,26 @@ namespace DandyPicker
         readonly StackPanel bottom;
         readonly DispatcherTimer timer;
 
+        // Two tabs: the plants, and Sessions (made the first time it's picked).
+        readonly ContentControl body;
+        readonly Control profilesPage;
+        SessionsView sessionsView;
+        readonly Button profilesTab, sessionsTab;
+        readonly HashSet<Profile> closing = new HashSet<Profile>();
+
+        // The background pass (Housekeep): keeps deleted chats, auto-syncs, finds what's out of sync.
+        List<SyncStatus> outOfSync = new List<SyncStatus>();
+        public readonly List<string> AutoSyncLog = new List<string>();
+        bool housekeeping;
+        DateTime housekeptAt = DateTime.MinValue;
+
+        // Updating a copy built from a git checkout (Updater.cs).
+        UpdateInfo update;
+        DateTime updateCheckedAt = DateTime.MinValue;
+        bool checkingUpdate;
+        string updating;          // progress while an update runs
+        bool updated;             // the new .exe is in place: restart to use it
+
         public MainWindow()
         {
             Title = Program.Title;
@@ -47,15 +67,13 @@ namespace DandyPicker
 
             profiles = Profiles.Load();
 
-            var root = new DockPanel { Margin = new Thickness(56, 32, 56, 24) };
+            var root = new DockPanel { Margin = new Thickness(56, 20, 56, 24) };
 
             // headline
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             usageBtn = Ui.IconBtn("gauge", "", ToggleUsage, "BtnPillOutline", "Text");
             var plant = Ui.IconBtn("plus", "Plant a profile", AddProfile, "BtnPillOutline", "Text");
-            var sessions = Ui.IconBtn("chats", "Sessions", () => SessionsWindow.Show(this), "BtnPillOutline", "Text");
-            sessions.Tip("Every Claude Code chat from every profile: read one, share it into another profile's sidebar, or link a project folder to keep in sync");
-            var buttons = Ui.Row(8, usageBtn, sessions, plant);
+            var buttons = Ui.Row(8, usageBtn, plant);
             buttons.VerticalAlignment = VerticalAlignment.Bottom;
             DockPanel.SetDock(buttons, Dock.Right);
             head.Children.Add(buttons);
@@ -76,7 +94,23 @@ namespace DandyPicker
 
             field = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             root.Children.Add(new ScrollViewer { Content = field, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalContentAlignment = VerticalAlignment.Center });
-            Content = root;
+            profilesPage = root;
+
+            // tabs
+            profilesTab = Tab("seed", "Profiles", ShowProfiles);
+            sessionsTab = Tab("chats", "Sessions", () => ShowSessions(null));
+            sessionsTab.Tip("Every Claude Code chat from every profile: read one, share it into another profile's sidebar, keep it in sync, or bring back an archived or deleted one");
+            var tabRow = Ui.Row(24, profilesTab, sessionsTab);
+            tabRow.Margin = new Thickness(56, 10, 56, 0);
+            var tabBar = new Border { Child = tabRow, BorderThickness = new Thickness(0, 0, 0, 1) };
+            tabBar.SetResourceReference(Border.BorderBrushProperty, "Border");
+            body = new ContentControl { Content = profilesPage };
+            var outer = new DockPanel();
+            DockPanel.SetDock(tabBar, Dock.Top);
+            outer.Children.Add(tabBar);
+            outer.Children.Add(body);
+            Content = outer;
+            SelectTab(profilesTab);
 
             // The header rises in first; the plants grow once we know which are running.
             Opened += delegate
@@ -85,13 +119,15 @@ namespace DandyPicker
                 Ui.Rise(caption, 0); Ui.Rise(title, 120); Ui.Rise(buttons, 220);
                 WindowTitles.Start();
                 RefreshStatus(); CheckClipboard(); RefreshUsage(true);
+                Housekeep(true);
+                DispatcherTimer.RunOnce(() => CheckForUpdate(false), TimeSpan.FromSeconds(4));
                 timer.Start();
             };
             ShowUsageButton();
             Render();
 
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            timer.Tick += delegate { RefreshStatus(); CheckClipboard(); RefreshUsage(false); };
+            timer.Tick += delegate { RefreshStatus(); CheckClipboard(); RefreshUsage(false); Housekeep(false); CheckForUpdate(false); };
             Activated += delegate { CheckClipboard(); RefreshUsage(false); };
             Closed += delegate { timer.Stop(); WindowTitles.Stop(); };
         }
@@ -102,6 +138,106 @@ namespace DandyPicker
             if (double.IsNaN(shownAt)) return ms;
             double d = shownAt + ms - PlantView.Now;
             return d > 0 ? d : -1;
+        }
+
+        // ---------- tabs ----------
+
+        Button Tab(string icon, string text, Action onClick)
+        {
+            var label = new TextBlock { Text = text, FontSize = 15, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var badge = new ContentControl { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Icon(icon, 16, "Muted", 1.8), label, badge } };
+            var line = new Border { Height = 2, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 9, 0, 0) };
+            var b = new Button { Theme = Ui.Theme("Bare"), Content = new StackPanel { Children = { row, line }, Margin = new Thickness(2, 6, 2, 0) } };
+            Avalonia.Automation.AutomationProperties.SetName(b, text);
+            b.Click += delegate { onClick(); };
+            return b;
+        }
+
+        void SelectTab(Button tab)
+        {
+            foreach (var t in new[] { profilesTab, sessionsTab })
+            {
+                var sp = (StackPanel)t.Content;
+                var row = (StackPanel)sp.Children[0];
+                bool on = t == tab;
+                ((TextBlock)row.Children[1]).SetResourceReference(TextBlock.ForegroundProperty, on ? "Text" : "Muted");
+                ((TextBlock)row.Children[1]).FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+                ((Border)sp.Children[1]).SetResourceReference(Border.BackgroundProperty, on ? "Accent" : "Bg");
+            }
+        }
+
+        void ShowSessionsBadge()
+        {
+            var badge = (ContentControl)((StackPanel)((StackPanel)sessionsTab.Content).Children[0]).Children[2];
+            if (outOfSync.Count == 0) { badge.Content = null; return; }
+            var pill = Ui.Pill(outOfSync.Count + " out of sync", "WarnBg", "WarnText");
+            badge.Content = pill;
+        }
+
+        void ShowProfiles()
+        {
+            body.Content = profilesPage;
+            SelectTab(profilesTab);
+        }
+
+        // The Sessions tab, narrowed to 'profile' if given.
+        void ShowSessions(string profile, bool outOfSyncPage = false)
+        {
+            bool first = sessionsView == null;
+            if (first)
+            {
+                sessionsView = new SessionsView(this);
+                // Sessions wants room: widen a narrow window the first time, keeping it centered.
+                double want = 1240;
+                var screen = Screens.ScreenFromWindow(this);
+                if (screen != null) want = Math.Min(want, screen.WorkingArea.Width / screen.Scaling - 40);
+                if (Width < want - 40 && WindowState == WindowState.Normal)
+                {
+                    double grow = want - Width;
+                    Width = want;
+                    double scale = screen?.Scaling ?? 1;
+                    Position = new PixelPoint(Math.Max(screen?.WorkingArea.X ?? 0, Position.X - (int)(grow * scale / 2)), Position.Y);
+                }
+            }
+            body.Content = sessionsView;
+            SelectTab(sessionsTab);
+            if (outOfSyncPage) sessionsView.ShowOutOfSync(); else sessionsView.Shown();
+            if (profile != null) sessionsView.FilterProfile(profile);
+            if (first || outOfSyncPage) sessionsView.Housekept(outOfSync, true);
+        }
+
+        // ---------- background pass ----------
+
+        // Once a minute, and straight away when a profile opens or closes: copies what's needed to
+        // bring back deleted chats, syncs the chats set to keep in sync, and finds what's out of sync.
+        public async void Housekeep(bool now)
+        {
+            if (housekeeping) return;
+            if (!now && DateTime.Now - housekeptAt < TimeSpan.FromMinutes(1)) return;
+            housekeeping = true;
+            housekeptAt = DateTime.Now;
+            List<string> gone = null, synced = null;
+            List<SyncStatus> found = null;
+            await Task.Run(() =>
+            {
+                try { gone = Keep.Scan(); } catch (Exception e) { Log("keeping deleted chats", e); }
+                try { synced = Sessions.AutoSync(); } catch (Exception e) { Log("auto-sync", e); }
+                try { found = Sessions.OutOfSync(true); } catch (Exception e) { Log("checking sync", e); }
+            });
+            housekeeping = false;
+            if (synced != null)
+                foreach (var line in synced) AutoSyncLog.Insert(0, DateTime.Now.ToString("HH:mm") + "  " + line);
+            if (AutoSyncLog.Count > 50) AutoSyncLog.RemoveRange(50, AutoSyncLog.Count - 50);
+            if (found != null) outOfSync = found;
+            ShowSessionsBadge();
+            sessionsView?.Housekept(found, gone != null && gone.Count > 0 || synced != null && synced.Count > 0);
+            Render();
+        }
+
+        static void Log(string what, Exception e)
+        {
+            try { System.IO.File.AppendAllText(Program.LogPath, DateTime.Now + " (" + what + ")\n" + e + "\n\n"); } catch { }
         }
 
         // ---------- page ----------
@@ -126,6 +262,9 @@ namespace DandyPicker
                     Ui.Text("Claude Desktop isn't installed", 14, "ErrText", FontWeights.SemiBold),
                     Ui.Text("DandyPicker looks for it at " + Profiles.ClaudeAlias + ". Install it from claude.ai/download, then reopen DandyPicker.", 12.5, "ErrText"))));
             }
+            var upd = UpdateStrip();
+            if (upd != null) bottom.Children.Add(upd);
+            if (outOfSync.Count > 0) bottom.Children.Add(SyncStrip());
             if (clipLink != null) bottom.Children.Add(LinkStrip());
             else
             {
@@ -189,14 +328,26 @@ namespace DandyPicker
             var labels = Ui.Stack(3, name, status, words);
             if (showUsage) labels.Children.Add(UsageLines(info));
 
-            var open = Ui.Btn(on ? "Show window" : "Open", delegate { Open(p); }, on ? "BtnPillOutline" : "BtnPill");
+            bool shutting = closing.Contains(p);
+            var open = Ui.Btn(shutting ? "Closing..." : on ? "Show window" : "Open", delegate { Open(p); }, on ? "BtnPillOutline" : "BtnPill");
+            open.IsEnabled = !shutting;
             var more = Ui.IconBtn("more", null, null, "BtnRound");
             more.Tip("More");
             Avalonia.Automation.AutomationProperties.SetName(more, "More for " + p.name);
             more.Click += delegate { ShowMenu(more, p); };
             var actions = Ui.Row(4, open, more);
             actions.HorizontalAlignment = HorizontalAlignment.Center;
-            actions.Margin = new Thickness(48, 2, 0, 0);   // centers the main button; ⋯ hangs off to its right
+            if (on)
+            {
+                // A running profile gets a Close button on the left, which also keeps the main button centered.
+                var close = Ui.IconBtn("close", null, async delegate { await CloseClaude(p); }, "BtnRound");
+                close.Tip("Close Claude (" + p.name + ")");
+                Avalonia.Automation.AutomationProperties.SetName(close, "Close Claude for " + p.name);
+                close.IsEnabled = !shutting;
+                actions.Children.Insert(0, close);
+                actions.Margin = new Thickness(0, 2, 0, 0);
+            }
+            else actions.Margin = new Thickness(48, 2, 0, 0);   // centers the main button; ⋯ hangs off to its right
 
             Ui.Rise(labels, Later(t0 + 1500));
             Ui.Rise(actions, Later(t0 + 1680));
@@ -288,7 +439,8 @@ namespace DandyPicker
             };
             item("edit", "Customize...", delegate { CustomizeProfile(p); }, null);
             if (!Profiles.IsDefault(p)) item("link", "Send sign-in link...", delegate { SendLink(p, null); }, null);
-            item("chats", "Its sessions...", delegate { SessionsWindow.Show(this, p.name); }, null);
+            item("chats", "Its sessions...", delegate { ShowSessions(p.name); }, null);
+            if (Profiles.IsRunning(running, p)) item("close", "Close Claude", async delegate { await CloseClaude(p); }, null);
             item("folder", "Open data folder", delegate { OpenFolder(p); }, null);
             item("shortcut", "Desktop shortcut", delegate { CreateShortcut(p); }, null);
             if (!Profiles.IsDefault(p))
@@ -460,9 +612,11 @@ namespace DandyPicker
                     RetitleWindows(t.Result);
                     var dirs = new HashSet<string>(t.Result.Values, StringComparer.OrdinalIgnoreCase);
                     if (statusKnown && dirs.SetEquals(running)) return;
+                    bool changed = statusKnown;
                     running = dirs;
                     statusKnown = true;
                     Render();
+                    if (changed) { Housekeep(true); sessionsView?.RunningChanged(); }
                 });
             });
         }
@@ -541,6 +695,137 @@ namespace DandyPicker
             string dir = Profiles.RealFolder(p);
             if (dir != null) Profiles.OpenFolder(dir);
             else Dialogs.Info(this, "No folder yet", "Open " + p.name + " once first and Claude will create it.");
+        }
+
+        public Task<bool> CloseClaude(string name)
+        {
+            var p = profiles.FirstOrDefault(x => x.name == name);
+            return p == null ? Task.FromResult(false) : CloseClaude(p);
+        }
+
+        // Asks first, then quits the profile's Claude (Profiles.Close).
+        public async Task<bool> CloseClaude(Profile p)
+        {
+            if (closing.Contains(p)) return false;
+            int chats = 0;
+            try { chats = await Task.Run(() => Sessions.RunningState(true).Open.Values.Count(v => v == p.name)); } catch { }
+            string msg = "Its windows close and Claude quits, tray icon and all." +
+                (chats > 0 ? " " + chats + " Claude Code chat" + (chats > 1 ? "s are" : " is") + " running in it: a reply that's still being written is stopped, and picks up when you resume it." : "");
+            if (!Dialogs.Ask(this, "Close " + p.name + "?", msg, "Close Claude", "Cancel", false)) return false;
+            closing.Add(p);
+            Render();
+            bool ok = false;
+            try { ok = await Task.Run(() => Profiles.Close(p)); } catch { }
+            closing.Remove(p);
+            RefreshStatus();
+            if (!ok) Dialogs.Info(this, "It's still running", "Claude (" + p.name + ") didn't close. Quit it from its tray icon instead.");
+            return ok;
+        }
+
+        // ---------- updating ----------
+
+        // At start, then every six hours ('now': straight away).
+        async void CheckForUpdate(bool now)
+        {
+            if (checkingUpdate || updating != null || updated || Updater.Root == null) return;
+            if (!now && DateTime.Now - updateCheckedAt < TimeSpan.FromHours(6)) return;
+            checkingUpdate = true;
+            updateCheckedAt = DateTime.Now;
+            UpdateInfo u = null;
+            try { u = await Task.Run(() => Updater.Check()); } catch { }
+            checkingUpdate = false;
+            update = u;
+            Render();
+        }
+
+        Control UpdateStrip()
+        {
+            if (updating != null)
+                return Ui.Banner("Info", Ui.Text(updating, 14, "Text", FontWeights.Medium));
+            if (updated)
+            {
+                var restart = Ui.Btn("Restart now", delegate { Program.Restart(this); }, "BtnPrimary");
+                return Ui.Banner("Info", Ui.Stack(2,
+                    Ui.Text("DandyPicker is updated", 14, "OkText", FontWeights.SemiBold),
+                    Ui.Text("Restart it to use the new version.", 12.5, "Sub")), restart);
+            }
+            var u = update;
+            if (u == null || !u.Available || u.Key == settings.skipUpdate) return null;
+            string head = u.Behind > 0 ? u.Behind + " new change" + (u.Behind > 1 ? "s" : "") + " for DandyPicker on " + u.Upstream
+                : "This DandyPicker is older than your checkout";
+            string sub = u.Changes.Count > 0 ? string.Join(" · ", u.Changes.Take(3).Select(c => c.Contains(' ') ? c.Substring(c.IndexOf(' ') + 1) : c)) + (u.Changes.Count > 3 ? " · ..." : "")
+                : "Rebuild to pick up what's checked out.";
+            var go = Ui.Btn(u.Behind > 0 ? "Update..." : "Rebuild...", AskToUpdate, "BtnPrimary");
+            var later = Ui.Btn("Not now", delegate
+            {
+                settings.skipUpdate = u.Key;   // asks again once there's something newer
+                try { settings.Save(); } catch { }
+                Render();
+            });
+            later.Tip("Hide this until there's something newer");
+            return Ui.Banner("Info", Ui.Stack(2, Ui.Text(head, 14, "Text", FontWeights.SemiBold), Ui.Text(sub, 12.5, "Sub")), later, go);
+        }
+
+        async void AskToUpdate()
+        {
+            var u = update;
+            if (u == null) return;
+            var msg = new System.Text.StringBuilder();
+            if (u.Behind > 0) msg.Append("DandyPicker pulls ").Append(u.Behind).Append(" new commit").Append(u.Behind > 1 ? "s" : "").Append(" into ").Append(u.Root).Append(" (fast-forward only), ");
+            else msg.Append("The checkout at ").Append(u.Root).Append(" is newer than this .exe. DandyPicker ");
+            msg.Append("builds it as build.cmd does, and puts the new DandyPicker.exe in place. Building takes a minute and needs the .NET 10 SDK.\n");
+            if (u.Changes.Count > 0)
+            {
+                msg.Append("\nWhat's new:\n");
+                foreach (var c in u.Changes.Take(10)) msg.Append("•  ").Append(c.Contains(' ') ? c.Substring(c.IndexOf(' ') + 1) : c).Append('\n');
+                if (u.Changes.Count > 10 || u.Behind > 10) msg.Append("•  ...and more\n");
+            }
+            if (u.Behind > 0 && u.Ahead > 0)
+            {
+                Dialogs.Info(this, "Can't update by itself", u.Branch + " has " + u.Ahead + " commit(s) of its own that " + u.Upstream + " doesn't have, so it can't simply move forward. Merge or rebase it yourself, then build with build.cmd.");
+                return;
+            }
+            if (u.Dirty > 0) msg.Append("\n").Append(u.Dirty).Append(" file(s) in the checkout have changes that aren't committed. They stay as they are and are built in too.\n");
+            if (!Dialogs.Ask(this, u.Behind > 0 ? "Update DandyPicker?" : "Rebuild DandyPicker?", msg.ToString().TrimEnd(), u.Behind > 0 ? "Update and rebuild" : "Rebuild", "Cancel", true)) return;
+
+            string err = null;
+            updating = "Starting the update...";
+            Render();
+            try
+            {
+                await Task.Run(() => Updater.Apply(u, text => Dispatcher.UIThread.Post(() => { updating = text; Render(); })));
+            }
+            catch (Exception e) { err = e.Message; }
+            updating = null;
+            if (err != null)
+            {
+                Render();
+                Dialogs.Info(this, "The update didn't work", err + "\n\nThis DandyPicker.exe wasn't replaced and keeps running. The full output is in " + Updater.LogFile + ".");
+                CheckForUpdate(true);
+                return;
+            }
+            updated = true;
+            Render();
+            if (Dialogs.Ask(this, "DandyPicker is updated", "Restart it now to use the new version?", "Restart now", "Later", true)) Program.Restart(this);
+        }
+
+        // "N shared chats are out of sync", with a way to the list.
+        Control SyncStrip()
+        {
+            var n = outOfSync.Count;
+            var auto = outOfSync.Count(s => s.Auto);
+            string names = string.Join(", ", outOfSync.Take(3).Select(s => "“" + Sessions.Cut(s.Title, 40) + "”")) + (n > 3 ? " and " + (n - 3) + " more" : "");
+            string sub = auto == n ? "Each is kept in sync automatically and catches up once the profiles behind are closed."
+                : auto > 0 ? auto + " of them catch up on their own once the profiles behind are closed." : names;
+            var review = Ui.Btn("Review", delegate { ShowSessions(null, true); }, "BtnPrimary");
+            var strip = Ui.Banner("Warn", Ui.Stack(2,
+                Ui.Text(n + (n == 1 ? " shared chat is" : " shared chats are") + " out of sync", 14, "WarnText", FontWeights.SemiBold),
+                Ui.Text(sub, 12.5, "WarnText")), review);
+            // the whole strip is a way in, not just the button
+            var b = new Button { Theme = Ui.Theme("Bare"), Content = strip, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            b.Tip(names);
+            b.Click += delegate { ShowSessions(null, true); };
+            return b;
         }
 
         void CreateShortcut(Profile p)

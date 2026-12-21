@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 namespace DandyPicker
 {
     // Claude Code sessions across profiles: reading them, sharing one into another profile's
-    // sidebar, linked folders that sync by hand, and handoff notes. No UI here (SessionsWindow.cs).
+    // sidebar, linked folders that sync by hand, and handoff notes. No UI here (SessionsView.cs).
     //
     // Every profile reads transcripts from the same ~/.claude/projects folder; only the small
     // session record that puts a chat in a sidebar is per account. So sharing a chat means writing
@@ -36,6 +36,7 @@ namespace DandyPicker
     public class SessionInfo
     {
         public string Id, Path, Project, Title = "", Cwd = "", Branch = "", First = "", Created = "", Entry = "";
+        public string AppId;   // the sidebar session it belongs to, if any
         public long Size;
         public DateTime Modified;
         public List<string> Profiles = new List<string>();
@@ -71,6 +72,14 @@ namespace DandyPicker
         public PlanItem With(string why) { var c = (PlanItem)MemberwiseClone(); c.Why = why; return c; }
     }
 
+    // A chat in two or more sidebars whose copies have drifted apart.
+    public class SyncStatus
+    {
+        public string AppSessionId, Title, From;
+        public List<string> Behind = new List<string>(), Waiting = new List<string>();   // Waiting: behind, but open
+        public bool Auto;
+    }
+
     public class LinkInfo
     {
         public string Folder, Created, LastSync;
@@ -97,14 +106,15 @@ namespace DandyPicker
     public static class Sessions
     {
         static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        public static readonly string ProjectsDir = Path.Combine(Home, ".claude", "projects");
+        public static readonly string ProjectsDir = Environment.GetEnvironmentVariable("DANDYPICKER_PROJECTS_DIR") ?? Path.Combine(Home, ".claude", "projects");
         public static readonly string HandoffsDir = Path.Combine(Home, ".claude", "handoffs");
-        // DANDYPICKER_SHARE_DIR points tests at a throwaway folder instead.
+        // DANDYPICKER_SHARE_DIR and DANDYPICKER_PROJECTS_DIR point tests at throwaway folders instead.
         public static readonly string ShareDir = Environment.GetEnvironmentVariable("DANDYPICKER_SHARE_DIR") ?? Path.Combine(Home, ".claude", "session-share");
         static string Registry { get { return Path.Combine(ShareDir, "registry.json"); } }
         static string LinksFile { get { return Path.Combine(ShareDir, "links.json"); } }
         static string Backups { get { return Path.Combine(ShareDir, "backups"); } }
         static string CacheFile { get { return Path.Combine(ShareDir, "app-index.json"); } }
+        static string AutoFile { get { return Path.Combine(ShareDir, "auto-sync.json"); } }
         static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
@@ -146,6 +156,7 @@ namespace DandyPicker
         };
 
         static readonly object Gate = new object();
+        internal static readonly object WriteGate = new object();   // one sync or record change at a time (auto-sync runs in the background)
 
         // ================================================================ profiles
 
@@ -208,7 +219,7 @@ namespace DandyPicker
         }
 
         // Folders exactly 'depth' levels below 'dir'.
-        static IEnumerable<string> SubDirs(string dir, int depth)
+        internal static IEnumerable<string> SubDirs(string dir, int depth)
         {
             if (!Directory.Exists(dir)) return Enumerable.Empty<string>();
             IEnumerable<string> level = new[] { dir };
@@ -217,7 +228,7 @@ namespace DandyPicker
             return level;
         }
 
-        static IEnumerable<string> SafeFiles(string dir, string pattern)
+        internal static IEnumerable<string> SafeFiles(string dir, string pattern)
         {
             try { return Directory.GetFiles(dir, pattern); } catch { return new string[0]; }
         }
@@ -277,7 +288,7 @@ namespace DandyPicker
             return r;
         }
 
-        static void RequireClosed(string profile)
+        internal static void RequireClosed(string profile)
         {
             if (RunningState(true).Profiles.Contains(profile))
                 throw new InvalidOperationException("Close the " + profile + " profile first (quit Claude in that window), then try again. " +
@@ -301,7 +312,7 @@ namespace DandyPicker
             return cache;
         }
 
-        static string Stamp(string path)
+        internal static string Stamp(string path)
         {
             var fi = new FileInfo(path);
             return fi.LastWriteTimeUtc.Ticks + ":" + fi.Length;
@@ -573,6 +584,7 @@ namespace DandyPicker
                 recs.TryGetValue(s.Id, out r);
                 r = r ?? new List<AppRecord>();
                 s.Profiles = r.Select(x => x.Profile).Distinct().OrderBy(x => x).ToList();
+                s.AppId = r.Select(x => x.AppSessionId).FirstOrDefault();
                 if (s.Title.Length == 0)
                     s.Title = r.Select(x => x.Title).FirstOrDefault(x => x.Length > 0) ?? (s.First.Length > 0 ? Cut(s.First, 70) : "(untitled)");
                 s.Archived = r.Count > 0 && r.All(x => x.Archived);
@@ -876,6 +888,11 @@ namespace DandyPicker
         // Returns the profiles updated and those skipped because they're open.
         public static Tuple<List<string>, List<string>, string> Sync(string appSessionId)
         {
+            lock (WriteGate) return SyncLocked(appSessionId);
+        }
+
+        static Tuple<List<string>, List<string>, string> SyncLocked(string appSessionId)
+        {
             var copies = CopiesOf(appSessionId);
             var updated = new List<string>(); var skipped = new List<string>();
             if (copies.Count < 2) return Tuple.Create(updated, skipped, (string)null);
@@ -886,7 +903,7 @@ namespace DandyPicker
             {
                 if (c == newest) continue;
                 var cur = ReadJson(c.File) as JsonObject;
-                if (cur == null || SyncFields.All(k => JsonNode.DeepEquals(cur[k], src[k]))) continue;
+                if (InStep(cur, src)) continue;
                 if (run.Contains(c.Profile)) { skipped.Add(c.Profile); continue; }
                 Backup(c.File, c.Profile);
                 foreach (var k in SyncFields) if (src.ContainsKey(k)) cur[k] = src[k]?.DeepClone();
@@ -895,6 +912,94 @@ namespace DandyPicker
             }
             Invalidate();
             return Tuple.Create(updated, skipped, newest.Profile);
+        }
+
+        static bool InStep(JsonObject copy, JsonObject newest)
+        {
+            return copy == null || SyncFields.All(k => JsonNode.DeepEquals(copy[k], newest[k]));
+        }
+
+        // Puts an archived chat back in a profile's sidebar.
+        public static void Unarchive(string appSessionId, string profile)
+        {
+            lock (WriteGate)
+            {
+                RequireClosed(profile);
+                var c = CopiesOf(appSessionId).FirstOrDefault(x => x.Profile == profile);
+                if (c == null) throw new InvalidOperationException("It isn't in " + profile + "'s sidebar.");
+                var rec = ReadJson(c.File) as JsonObject ?? throw new InvalidOperationException("Couldn't read " + profile + "'s record of it.");
+                if (!Bool(rec["isArchived"])) { Invalidate(); return; }
+                Backup(c.File, profile);
+                rec["isArchived"] = false;
+                WriteJson(c.File, rec, false);   // compact, as Claude writes its records
+                Invalidate();
+            }
+        }
+
+        // ================================================================ out of sync, and keeping chats in sync on their own
+
+        public static HashSet<string> AutoSyncIds()
+        {
+            var arr = ReadJson(AutoFile) as JsonArray;
+            return new HashSet<string>(arr?.Select(x => Str(x)) ?? Enumerable.Empty<string>());
+        }
+
+        public static void SetAutoSync(string appSessionId, bool on)
+        {
+            lock (WriteGate)
+            {
+                var ids = AutoSyncIds();
+                if (on) ids.Add(appSessionId); else ids.Remove(appSessionId);
+                WriteJson(AutoFile, new JsonArray(ids.OrderBy(x => x).Select(x => (JsonNode)x).ToArray()), true);
+            }
+        }
+
+        // Every chat in two or more sidebars whose copies differ, newest-used first.
+        // Chats archived in every sidebar are left out.
+        public static List<SyncStatus> OutOfSync(bool fresh)
+        {
+            if (fresh) Invalidate();
+            var run = RunningState(fresh).Profiles;
+            var auto = AutoSyncIds();
+            var found = new List<Tuple<long, SyncStatus>>();
+            foreach (var kv in ByApp())
+            {
+                var copies = kv.Value;
+                if (copies.Select(c => c.Profile).Distinct().Count() < 2 || copies.All(c => c.Archived)) continue;
+                var newest = copies.OrderByDescending(c => c.LastActivityAt).First();
+                var src = ReadJson(newest.File) as JsonObject;
+                if (src == null) continue;
+                var behind = copies.Where(c => c != newest && !InStep(ReadJson(c.File) as JsonObject, src)).Select(c => c.Profile).Distinct().OrderBy(x => x).ToList();
+                if (behind.Count == 0) continue;
+                found.Add(Tuple.Create(newest.LastActivityAt, new SyncStatus
+                {
+                    AppSessionId = kv.Key, Title = string.IsNullOrEmpty(newest.Title) ? kv.Key : newest.Title, From = newest.Profile,
+                    Behind = behind, Waiting = behind.Where(run.Contains).ToList(), Auto = auto.Contains(kv.Key),
+                }));
+            }
+            return found.OrderByDescending(t => t.Item1).Select(t => t.Item2).ToList();
+        }
+
+        // Syncs each chat set to keep in sync whose behind copies are in closed profiles.
+        // Open profiles are never written to; they catch up once they're closed.
+        // Returns a line per chat that changed.
+        public static List<string> AutoSync()
+        {
+            var done = new List<string>();
+            if (AutoSyncIds().Count == 0) return done;
+            lock (WriteGate)
+            {
+                foreach (var s in OutOfSync(true).Where(x => x.Auto && x.Behind.Count > x.Waiting.Count))
+                {
+                    try
+                    {
+                        var r = SyncLocked(s.AppSessionId);
+                        if (r.Item1.Count > 0) done.Add("“" + s.Title + "” → " + string.Join(", ", r.Item1) + " (from " + r.Item3 + ")");
+                    }
+                    catch { }
+                }
+            }
+            return done;
         }
 
         // Removes a copy this tool added. The original record is never removed.
@@ -1258,7 +1363,7 @@ namespace DandyPicker
             return s.Length <= n ? s : s.Substring(0, n) + more;
         }
 
-        static string Str(JsonNode n, string fallback = "")
+        internal static string Str(JsonNode n, string fallback = "")
         {
             if (n is JsonValue v)
             {
@@ -1273,11 +1378,12 @@ namespace DandyPicker
             return n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         }
 
-        static long Long(JsonNode n)
+        internal static long Long(JsonNode n)
         {
             if (n is JsonValue v)
             {
                 if (v.TryGetValue<long>(out var l)) return l;
+                if (v.TryGetValue<int>(out var i)) return i;   // a value set in code, not read from a file
                 if (v.TryGetValue<double>(out var d)) return (long)d;
             }
             return 0;
@@ -1295,7 +1401,7 @@ namespace DandyPicker
         }
 
         // Written to a temporary file first, then swapped in, so a crash never leaves half a file.
-        static void WriteJson(string path, JsonNode node, bool pretty)
+        internal static void WriteJson(string path, JsonNode node, bool pretty)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string tmp = path + ".tmp-dandypicker";
@@ -1303,7 +1409,7 @@ namespace DandyPicker
             File.Move(tmp, path, true);
         }
 
-        static string Backup(string path, string tag)
+        internal static string Backup(string path, string tag)
         {
             Directory.CreateDirectory(Backups);
             string dest = Path.Combine(Backups, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + tag + "-" + Path.GetFileName(path));
