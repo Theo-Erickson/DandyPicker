@@ -38,7 +38,7 @@ namespace DandyPicker
     {
         static readonly string Exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DandyPicker.exe");
         static string OldExe { get { return Path.Combine(Path.GetDirectoryName(Exe), "DandyPicker.old.exe"); } }
-        public static string LogFile { get { return Path.Combine(AppContext.BaseDirectory, "dandypicker-update.log"); } }
+        public static string LogFile { get { return Path.Combine(Platform.StateDir, "dandypicker-update.log"); } }
 
         // Where releases come from. DANDYPICKER_RELEASES_URL points tests at another
         // ".../releases/latest" address.
@@ -58,6 +58,7 @@ namespace DandyPicker
         // The channel to use: what the user picked, else commits for a checkout and releases otherwise.
         public static string Channel(string picked)
         {
+            if (!Platform.CanUpdate) return "off";
             if (picked == "off" || picked == "releases") return picked;
             if (picked == "commits" && Root != null) return "commits";
             return Root != null ? "commits" : "releases";

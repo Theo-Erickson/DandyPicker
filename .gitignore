@@ -1,5 +1,6 @@
 # Build output
 *.exe
+/DandyPicker
 
 # Per-machine state
 profiles.json

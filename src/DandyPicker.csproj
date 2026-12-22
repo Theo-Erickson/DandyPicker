@@ -1,9 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Build with build.cmd. Needs the .NET 10 SDK. -->
+  <!-- Build with build.cmd, or build.sh for Linux. Needs the .NET 10 SDK.
+       Building with -r linux-x64 or linux-arm64 makes the Linux app; anything else, the Windows one. -->
+  <PropertyGroup>
+    <ForLinux Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</ForLinux>
+  </PropertyGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(ForLinux)' != 'true'">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(ForLinux)' == 'true'">net10.0</TargetFramework>
     <AssemblyName>DandyPicker</AssemblyName>
     <RootNamespace>DandyPicker</RootNamespace>
     <Nullable>disable</Nullable>
@@ -24,11 +30,19 @@
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
-    <PackageReference Include="System.Management" Version="8.0.0" />
-    <!-- Windows' own SQLite (winsqlite3.dll, kept patched by Windows Update) rather than a bundled copy -->
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
+  </ItemGroup>
+
+  <!-- Each uses the system's own SQLite, which the system keeps patched, rather than a bundled copy. -->
+  <ItemGroup Condition="'$(ForLinux)' != 'true'">
+    <PackageReference Include="System.Management" Version="8.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <Compile Remove="**\*.Linux.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ForLinux)' == 'true'">
+    <PackageReference Include="SQLitePCLRaw.bundle_sqlite3" Version="2.1.11" />
+    <Compile Remove="**\*.Windows.cs" />
   </ItemGroup>
 
   <ItemGroup>

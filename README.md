@@ -5,7 +5,7 @@
 <p align="center">
   <img alt="made with: C#" src="https://img.shields.io/badge/made%20with-C%23-ffe08a?style=flat-square&logo=dotnet&logoColor=white">
   <img alt="version: 2.1.0" src="https://img.shields.io/badge/version-2.1.0-f2c14e?style=flat-square">
-  <img alt="platform: Windows" src="https://img.shields.io/badge/platform-Windows-2a3150?style=flat-square">
+  <img alt="platform: Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2a3150?style=flat-square">
   <img alt=".NET: 10" src="https://img.shields.io/badge/.NET-10-512bd4?style=flat-square">
 </p>
 
@@ -77,7 +77,8 @@ color, and seed its soil, pebbles and roots, so no two profiles grow alike.
 Each plant has one leaf per place in the list: profile 1 has one leaf. The look
 you choose never changes what the seeds say.
 
-Profiles are stored in `profiles.json` next to the .exe. An empty `dataDir`
+Profiles are stored in `profiles.json` next to the .exe (on Linux, in
+`~/.config/DandyPicker`). An empty `dataDir`
 means Claude's default folder; `color`, `wave`, `bend` and `tips` (the
 flower's look) are optional.
 
@@ -186,6 +187,28 @@ Every clip is the real project, recorded with Readmotion. Nothing is mocked up.
 2. Click **Plant a profile** for each account, then **Open** it.
 3. Sign in from that profile's window; see [Signing a new profile in](#signing-a-new-profile-in) for Google sign-in.
 
+### On Linux
+
+Claude Desktop itself supports Ubuntu 22.04 or later and Debian 12 or later
+([how to install it](https://code.claude.com/docs/en/desktop-linux)).
+DandyPicker comes as:
+
+- **Ubuntu, Debian and relatives**: `DandyPicker-linux-x64.deb` (or `arm64`).
+  Install it with `sudo apt install ./DandyPicker-linux-x64.deb`.
+- **Any other distro**: `DandyPicker-linux-x64.tar.gz`. Unpack it and run
+  `./install.sh`, which needs no root (`./install.sh --uninstall` removes it).
+  Fedora, Arch and others need an unofficial Claude Desktop package. If yours
+  isn't on the PATH as `claude-desktop`, set `DANDYPICKER_CLAUDE` to its path.
+
+What's different from Windows:
+
+- **Desktop shortcut** is **Add to app menu**.
+- Window titles like "Claude (Work)" only work in X11 sessions: Wayland doesn't
+  let one app rename another's windows.
+- Plan usage reads Claude's key from GNOME Keyring. KDE Wallet isn't supported
+  yet.
+- DandyPicker doesn't update itself; install the newer package over the old one.
+
 ## Building
 
 DandyPicker is C# with [Avalonia](https://avaloniaui.net/). `build.cmd`
@@ -211,6 +234,11 @@ Add-Type -AssemblyName System.Drawing
 $exe = Join-Path (Get-AppxPackage Claude).InstallLocation 'app\Claude.exe'
 $fs = [IO.File]::Create("$PWD\claude.ico"); [Drawing.Icon]::ExtractAssociatedIcon($exe).Save($fs); $fs.Close()
 ```
+
+On Linux, `./build.sh` builds `DandyPicker` into the repo folder, and
+`./build.sh --package` also makes the .deb and .tar.gz in `dist/`. What differs
+between the two systems is in `src/Platform.Windows.cs` and
+`src/Platform.Linux.cs`; only one of them is built.
 
 ## Updating
 

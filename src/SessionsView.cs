@@ -613,7 +613,7 @@ namespace DandyPicker
 
         static void Reveal(string file)
         {
-            try { Process.Start("explorer.exe", "/select,\"" + file + "\""); } catch { }
+            try { Platform.Reveal(file); } catch { }
         }
 
         Control Conversation(SessionDetail d)

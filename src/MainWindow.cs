@@ -15,7 +15,7 @@ namespace DandyPicker
     {
         List<Profile> profiles;
         readonly Settings settings = Settings.Load();
-        HashSet<string> running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> running = new HashSet<string>(Platform.PathComparer);
         bool refreshing, statusKnown;
         string clipLink;          // a claude:// link on the clipboard, if any
         string dismissedLink;     // ...that the user said to ignore
@@ -271,12 +271,16 @@ namespace DandyPicker
             {
                 var how = Ui.Btn("How signing in a new profile works", ShowSignInHelp, "BtnLink");
                 how.FontSize = 13;
+                how.HorizontalAlignment = HorizontalAlignment.Right;
                 DockPanel.SetDock(how, Dock.Right);
                 foot.Children.Add(how);
             }
-            var updates = UpdatesLink();
-            updates.HorizontalAlignment = HorizontalAlignment.Left;
-            foot.Children.Add(updates);
+            if (Platform.CanUpdate)
+            {
+                var updates = UpdatesLink();
+                updates.HorizontalAlignment = HorizontalAlignment.Left;
+                foot.Children.Add(updates);
+            }
             bottom.Children.Add(foot);
         }
 
@@ -447,7 +451,7 @@ namespace DandyPicker
             item("chats", "Its sessions...", delegate { ShowSessions(p.name); }, null);
             if (Profiles.IsRunning(running, p)) item("close", "Close Claude", async delegate { await CloseClaude(p); }, null);
             item("folder", "Open data folder", delegate { OpenFolder(p); }, null);
-            item("shortcut", "Desktop shortcut", delegate { CreateShortcut(p); }, null);
+            item("shortcut", Platform.ShortcutLabel, delegate { CreateShortcut(p); }, null);
             if (!Profiles.IsDefault(p))
             {
                 var sep = new Border { Height = 1, Margin = new Thickness(6, 4, 6, 4) };
@@ -528,7 +532,7 @@ namespace DandyPicker
         void ShowSignInHelp()
         {
             Dialogs.Info(this, "Signing in a new profile",
-                "Windows sends every claude:// link to the default Claude window, so a new profile never hears back from the browser. DandyPicker passes the link along instead.\n\n" +
+                Platform.Name + " sends every claude:// link to the default Claude window, so a new profile never hears back from the browser. DandyPicker passes the link along instead.\n\n" +
                 "1.  Open the new profile and start signing in from its window.\n" +
                 "2.  When your browser asks to open Claude, choose Cancel.\n" +
                 "3.  Right-click the page's Open Claude button and choose Copy link.\n" +
@@ -615,7 +619,7 @@ namespace DandyPicker
                 {
                     refreshing = false;
                     RetitleWindows(t.Result);
-                    var dirs = new HashSet<string>(t.Result.Values, StringComparer.OrdinalIgnoreCase);
+                    var dirs = new HashSet<string>(t.Result.Values, Platform.PathComparer);
                     if (statusKnown && dirs.SetEquals(running)) return;
                     bool changed = statusKnown;
                     running = dirs;
@@ -635,7 +639,7 @@ namespace DandyPicker
             var titles = new Dictionary<int, string>();
             foreach (var kv in procs)
             {
-                var p = profiles.FirstOrDefault(x => string.Equals(Profiles.DataDirOf(x).TrimEnd('\\'), kv.Value, StringComparison.OrdinalIgnoreCase));
+                var p = profiles.FirstOrDefault(x => Platform.SamePath(Platform.Trim(Profiles.DataDirOf(x)), kv.Value));
                 if (p != null) titles[kv.Key] = WindowTitles.TitleOf(p);
             }
             WindowTitles.Update(titles);
@@ -942,7 +946,7 @@ namespace DandyPicker
 
         void CreateShortcut(Profile p)
         {
-            Dialogs.Info(this, "Shortcut created", "It's on your desktop as " + Profiles.CreateShortcut(p) + ".");
+            Dialogs.Info(this, "Shortcut created", Platform.ShortcutPlace + Profiles.CreateShortcut(p) + ".");
         }
     }
 }

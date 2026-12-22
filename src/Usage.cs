@@ -13,14 +13,14 @@ using Microsoft.Data.Sqlite;
 
 namespace DandyPicker
 {
-    // App settings, saved as settings.json next to the .exe.
+    // App settings, saved as settings.json in Platform.StateDir.
     public class Settings
     {
         public bool usage { get; set; }      // off unless the user turns it on (and reads the warning)
         public string skipUpdate { get; set; }   // the update "Not now" was clicked for (UpdateInfo.Key)
         public string updateChannel { get; set; }   // commits, releases or off; null = Updater.Channel's pick
 
-        static readonly string File_ = Path.Combine(AppContext.BaseDirectory, "settings.json");
+        static readonly string File_ = Path.Combine(Platform.StateDir, "settings.json");
 
         public static Settings Load()
         {
@@ -109,7 +109,7 @@ namespace DandyPicker
     //
     // There's no public API for this. When the user turns usage on, DandyPicker:
     //  1. reads the sign-in token Claude Desktop keeps in the profile's config.json
-    //     ("oauth:tokenCacheV2"), decrypting it with the profile's key, which Windows keeps for
+    //     ("oauth:tokenCacheV2"), decrypting it with the profile's key, which the system keeps for
     //     the current user (the same thing Claude itself does). config.json isn't locked, so
     //     this works while the profile is open, when Claude keeps the token fresh;
     //  2. sends it to api.anthropic.com only, to the usage address Claude Code's /usage uses.
@@ -128,7 +128,7 @@ namespace DandyPicker
         public const string Warning =
             "Showing usage ties DandyPicker to each profile's claude.ai sign-in. When it's on, DandyPicker:\n\n" +
             "•  Reads each profile's sign-in token from Claude's files in that profile's data folder, " +
-            "decrypting it with your Windows account's key, as Claude itself does. If that token has expired, " +
+            "decrypting it with " + Platform.KeyOwner + ", as Claude itself does. If that token has expired, " +
             "it reads the profile's claude.ai sign-in cookie instead.\n" +
             "•  Sends the token to api.anthropic.com, or the cookie to claude.ai, and nowhere else, every few minutes " +
             "to read your session and weekly usage. It never renews the token, so it can't sign the profile out.\n" +
@@ -267,7 +267,7 @@ namespace DandyPicker
                     string plain;
                     try
                     {
-                        if (aes == null) aes = ReadKey(Path.Combine(dir, "Local State"));
+                        if (aes == null) aes = Platform.ReadKey(Path.Combine(dir, "Local State"));
                         plain = Decrypt(Convert.FromBase64String(v.GetString()), aes, 0);
                     }
                     catch (Exception) { continue; }
@@ -331,10 +331,9 @@ namespace DandyPicker
         // copy of AppData rather than the folder itself. Try both; newest cookie file wins.
         static IEnumerable<string> Folders(Profile p)
         {
-            string dir = Profiles.DataDirOf(p).TrimEnd('\\');
+            string dir = Platform.Trim(Profiles.DataDirOf(p));
             yield return dir;
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            yield return Path.Combine(local, @"Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming", Path.GetFileName(dir));
+            foreach (var copy in Platform.PrivateCopies(dir)) yield return copy;
         }
 
         static string ReadSessionKey(Profile p)
@@ -346,8 +345,8 @@ namespace DandyPicker
                     if (File.Exists(f) && File.GetLastWriteTimeUtc(f) > bestTime) { best = f; bestDir = dir; bestTime = File.GetLastWriteTimeUtc(f); }
             if (best == null) return null;
 
-            byte[] aes = ReadKey(Path.Combine(bestDir, "Local State"));
-            SQLitePCL.Batteries_V2.Init();   // Windows' own winsqlite3.dll
+            byte[] aes = Platform.ReadKey(Path.Combine(bestDir, "Local State"));
+            SQLitePCL.Batteries_V2.Init();   // the system's own SQLite
 
             // Read a copy, so Claude's own file is never touched.
             string copy = Path.Combine(Path.GetTempPath(), "dandypicker-" + Guid.NewGuid().ToString("N"));
@@ -392,32 +391,13 @@ namespace DandyPicker
             }
         }
 
-        // The cookie key, kept in "Local State" and protected by Windows for this user.
-        static byte[] ReadKey(string localState)
-        {
-            if (!File.Exists(localState)) throw new Exception("Couldn't find this profile's Local State file.");
-            string text;
-            using (var s = new FileStream(localState, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            using (var r = new StreamReader(s)) text = r.ReadToEnd();
-            using (var doc = JsonDocument.Parse(text))
-            {
-                string b64 = doc.RootElement.GetProperty("os_crypt").GetProperty("encrypted_key").GetString();
-                byte[] blob = Convert.FromBase64String(b64);
-                if (blob.Length < 5 || Encoding.ASCII.GetString(blob, 0, 5) != "DPAPI") throw new Exception("This profile's cookie key is in a format DandyPicker doesn't know.");
-                return ProtectedData.Unprotect(blob.Skip(5).ToArray(), null, DataProtectionScope.CurrentUser);
-            }
-        }
-
         static string Decrypt(byte[] value, byte[] key, int dbVersion)
         {
-            if (value == null || value.Length < 3 + 12 + 16) return null;
+            if (value == null || value.Length < 3) return null;
             string prefix = Encoding.ASCII.GetString(value, 0, 3);
             if (prefix != "v10" && prefix != "v11") throw new Exception("This profile's sign-in is encrypted in a way DandyPicker doesn't know (" + prefix + ").");
-            byte[] nonce = value.Skip(3).Take(12).ToArray();
-            byte[] cipher = value.Skip(15).Take(value.Length - 15 - 16).ToArray();
-            byte[] tag = value.Skip(value.Length - 16).ToArray();
-            byte[] plain = new byte[cipher.Length];
-            using (var gcm = new AesGcm(key, 16)) gcm.Decrypt(nonce, cipher, tag, plain);
+            byte[] plain = Platform.Decrypt(value, key);
+            if (plain == null) return null;
             // Newer cookie files put a 32-byte hash of the site in front of the value.
             int skip = dbVersion >= 24 && plain.Length > 32 ? 32 : 0;
             return Encoding.UTF8.GetString(plain, skip, plain.Length - skip);

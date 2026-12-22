@@ -194,7 +194,7 @@ namespace DandyPicker
             left.Margin = new Thickness(0, 0, 28, 0);
             var right = Ui.Stack(14,
                 Ui.Stack(6, Ui.Text("Name", 12, "Muted"), name, where),
-                Ui.Stack(6, Ui.Text("Window title (leave blank for the default)", 12, "Muted"), titleBox),
+                Ui.Stack(6, Ui.Text("Window title (leave blank for the default)" + Platform.TitleNote, 12, "Muted"), titleBox),
                 Ui.Stack(8, Ui.Text("Color", 12, "Muted"), swatches),
                 slider("Waviness", wave, v => wave = v),
                 slider("Stem bend", bend, v => bend = v),

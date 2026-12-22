@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -41,20 +40,6 @@ namespace DandyPicker
         static string LinksDir { get { return Path.Combine(Dir, "transcripts"); } }
 
         public static readonly int[] DayChoices = { 0, 7, 14, 30, 60, 90 };   // 0: off
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern bool CreateHardLink(string newFile, string existingFile, IntPtr security);
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct FileInfoByHandle
-        {
-            public uint Attributes;
-            public long Created, Accessed, Written;
-            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-        }
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out FileInfoByHandle info);
 
         // ================================================================ index
 
@@ -117,26 +102,13 @@ namespace DandyPicker
             return mine.Concat(agents);
         }
 
-        static string Identity(string path)
-        {
-            try
-            {
-                using (var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    FileInfoByHandle i;
-                    return GetFileInformationByHandle(h, out i) ? i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow : null;
-                }
-            }
-            catch { return null; }
-        }
-
         static bool Link(string link, string existing)
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(link));
                 if (File.Exists(link)) File.Delete(link);
-                return CreateHardLink(link, existing, IntPtr.Zero);
+                return Platform.HardLink(link, existing);
             }
             catch { return false; }
         }
@@ -159,7 +131,7 @@ namespace DandyPicker
                 if (days > 0)
                 {
                     // ----- records
-                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var seen = new HashSet<string>(Platform.PathComparer);
                     var watchedRoots = new List<string>();
                     foreach (var prof in Sessions.LoadProfiles())
                     {
@@ -190,7 +162,7 @@ namespace DandyPicker
                         string path = kv.Key;
                         if (seen.Contains(path) || File.Exists(path)) continue;
                         // Only for profiles still on the list; a removed profile's records are left alone.
-                        if (!watchedRoots.Any(r => path.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase))) continue;
+                        if (!watchedRoots.Any(r => Platform.IsUnder(path, r))) continue;
                         var e = kv.Value as JsonObject;
                         string shadow = Sessions.Str(e?["shadow"]);
                         var rec = Sessions.ReadJson(shadow) as JsonObject;
@@ -235,7 +207,7 @@ namespace DandyPicker
                     }
 
                     // ----- transcripts
-                    var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var live = new HashSet<string>(Platform.PathComparer);
                     foreach (var proj in SafeDirs(Sessions.ProjectsDir))
                     {
                         foreach (var t in TranscriptsIn(proj))
@@ -248,7 +220,7 @@ namespace DandyPicker
                                 string link = LinkOf(t);
                                 if (e != null && Sessions.Str(e["stamp"]) == stamp && (File.Exists(link) || e["nolink"] != null)) continue;
                                 // Changed: still the same file (appended to), or replaced by a new one?
-                                bool ok = File.Exists(link) && Identity(link) == Identity(t) || Link(link, t);
+                                bool ok = File.Exists(link) && Platform.FileIdentity(link) == Platform.FileIdentity(t) || Link(link, t);
                                 transcripts[t] = ok ? new JsonObject { ["stamp"] = stamp } : new JsonObject { ["stamp"] = stamp, ["nolink"] = true };
                                 changed = true;
                             }
@@ -378,7 +350,7 @@ namespace DandyPicker
                             string orig = OriginalOf(link);
                             if (File.Exists(orig)) continue;
                             Directory.CreateDirectory(Path.GetDirectoryName(orig));
-                            if (!CreateHardLink(orig, link, IntPtr.Zero)) File.Copy(link, orig);
+                            if (!Platform.HardLink(orig, link)) File.Copy(link, orig);
                             var t = ((JsonObject)o["transcripts"])[orig] as JsonObject;
                             if (t != null) t.Remove("goneAt");
                         }

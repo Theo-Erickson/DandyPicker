@@ -1,10 +1,11 @@
 # Builds DandyPicker.exe on GitHub's Windows machines with build.cmd, the same script you
-# run locally. The build is one self-contained file: nothing to install.
+# run locally. The build is one self-contained file: nothing to install. The Linux builds (a .deb
+# and a .tar.gz each for x64 and arm64) are made with linux/package.sh.
 #
-# - Every push to main and every pull request: build it, and keep DandyPicker.exe as a
-#   download on the run's page for 14 days (Actions > the run > Artifacts). Catches a broken build.
+# - Every push to main and every pull request: build it, and keep the results as
+#   downloads on the run's page for 14 days (Actions > the run > Artifacts). Catches a broken build.
 # - Pushing a version tag (v2.1.0, ...): build, then publish a GitHub Release for that tag with
-#   DandyPicker.exe attached. Re-pushing a tag replaces the file.
+#   them all attached. Re-pushing a tag replaces the files.
 # - Actions > Build > Run workflow: build by hand. Fill in "Release tag" with a tag that
 #   already exists (like v2.0.0) to publish or update that tag's release with this build.
 name: Build
@@ -46,15 +47,43 @@ jobs:
           path: DandyPicker.exe
           retention-days: 14
 
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rid: [linux-x64, linux-arm64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build
+        run: dotnet publish src/DandyPicker.csproj -c Release -r ${{ matrix.rid }} -o dist/${{ matrix.rid }} -nologo
+
+      - name: Package
+        run: sh linux/package.sh ${{ matrix.rid }}
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: DandyPicker-${{ matrix.rid }}
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+          retention-days: 14
+
   release:
     # A pushed version tag, or a hand run that names a tag
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-    needs: build
+    needs: [build, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: DandyPicker.exe
+          pattern: DandyPicker*
+          merge-multiple: true
           path: assets
 
       - name: Publish the release
@@ -64,10 +93,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" assets/DandyPicker.exe -R "$REPO" --clobber
+            gh release upload "$TAG" assets/* -R "$REPO" --clobber
           else
             # --verify-tag: never make a new tag here, only release one that exists
-            gh release create "$TAG" assets/DandyPicker.exe -R "$REPO" --verify-tag \
+            gh release create "$TAG" assets/* -R "$REPO" --verify-tag \
               --title "DandyPicker $TAG" --generate-notes \
-              --notes "Download DandyPicker.exe below and run it, nothing to install. Windows only."
+              --notes "Windows: download DandyPicker.exe and run it, nothing to install. Ubuntu and Debian: install the .deb. Other Linux: unpack the .tar.gz and run install.sh."
           fi

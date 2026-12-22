@@ -1,14 +1,13 @@
 // DandyPicker
 // Runs several Claude Desktop instances side by side, each with its own data
 // folder (and therefore its own signed-in account), via Electron's
-// --user-data-dir switch. Profiles live in profiles.json next to the .exe.
+// --user-data-dir switch. Profiles live in profiles.json (in Platform.StateDir).
 // Removing a profile here never deletes its data folder.
 //
-// Build with build.cmd (needs the .NET 10 SDK).
+// Build with build.cmd, or build.sh on Linux (needs the .NET 10 SDK).
 
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace DandyPicker
@@ -25,7 +24,7 @@ namespace DandyPicker
         // --demo-usage: show made-up usage, without reading any sign-in (for trying the look).
         public static bool DemoUsage;
 
-        public static string LogPath { get { return Path.Combine(AppContext.BaseDirectory, "dandypicker-error.log"); } }
+        public static string LogPath { get { return Path.Combine(Platform.StateDir, "dandypicker-error.log"); } }
 
         static bool restart;
 
@@ -37,28 +36,19 @@ namespace DandyPicker
             main.Close();
         }
 
-        [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);
-        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
-        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
 
         [STAThread]
         static void Main(string[] args)
         {
             DemoUsage = Array.IndexOf(args, "--demo-usage") >= 0;
-            bool first;
-            using (var mutex = new Mutex(true, "DandyPicker.SingleInstance", out first))
+            using (var instance = Platform.TakeInstance())
             {
-                if (!first)
-                {
-                    // Already open: bring that window forward instead of opening a second one.
-                    IntPtr h = FindWindow(null, Title);
-                    if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
-                    return;
-                }
+                if (instance == null) return;   // already open, and brought forward
 
                 AppBuilder.Configure<App>()
                     .UsePlatformDetect()
                     .With(new Win32PlatformOptions { OverlayPopups = true })
+                    .With(new X11PlatformOptions { OverlayPopups = true, WmClass = "dandypicker" })
                     .SetupWithoutStarting();
                 Updater.CleanUp();   // the .exe an update moved aside
                 Dispatcher.UIThread.UnhandledException += (s, e) =>
@@ -72,6 +62,11 @@ namespace DandyPicker
                     var done = new CancellationTokenSource();
                     w.Closed += delegate { done.Cancel(); };
                     w.Show();
+                    Platform.OnSecondInstance(() => Dispatcher.UIThread.Post(() =>
+                    {
+                        if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+                        w.Activate();
+                    }));
                     Dispatcher.UIThread.MainLoop(done.Token);
                 }
                 catch (Exception e)

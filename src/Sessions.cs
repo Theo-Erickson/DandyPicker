@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Management;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -115,8 +114,6 @@ namespace DandyPicker
         static string Backups { get { return Path.Combine(ShareDir, "backups"); } }
         static string CacheFile { get { return Path.Combine(ShareDir, "app-index.json"); } }
         static string AutoFile { get { return Path.Combine(ShareDir, "auto-sync.json"); } }
-        static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
         const int HeadLines = 300;
         const long TailBytes = 400_000;
@@ -164,27 +161,13 @@ namespace DandyPicker
         // app, so Windows may keep a profile's files in the package's private AppData instead.
         public static List<SessionProfile> LoadProfiles()
         {
-            var packages = new List<string>();
-            try
-            {
-                foreach (var pk in Directory.GetDirectories(Path.Combine(LocalAppData, "Packages"), "Claude_*"))
-                {
-                    var roaming = Path.Combine(pk, "LocalCache", "Roaming");
-                    if (Directory.Exists(roaming)) packages.Add(roaming);
-                }
-            }
-            catch { }
-
             var list = new List<SessionProfile>();
             foreach (var p in DandyPicker.Profiles.Load())
             {
-                string dataDir = Path.GetFullPath(DandyPicker.Profiles.DataDirOf(p)).TrimEnd('\\');
+                string dataDir = Platform.Trim(Path.GetFullPath(DandyPicker.Profiles.DataDirOf(p)));
                 string root = dataDir;
-                foreach (var pk in packages)
-                {
-                    var cand = Path.Combine(pk, Path.GetFileName(dataDir));
-                    if (HasRecords(cand)) { root = cand; break; }
-                }
+                foreach (var copy in Platform.PrivateCopies(dataDir))
+                    if (HasRecords(copy)) { root = copy; break; }
                 // The signed-in account's folder: the one written most recently.
                 string sessionsDir = null;
                 DateTime newest = DateTime.MinValue;
@@ -199,7 +182,7 @@ namespace DandyPicker
                 string scope = "", account = "";
                 if (sessionsDir != null)
                 {
-                    var parts = sessionsDir.TrimEnd('\\').Split('\\');
+                    var parts = Platform.Trim(sessionsDir).Split(Path.DirectorySeparatorChar);
                     account = parts[parts.Length - 2];
                     scope = account + "/" + parts[parts.Length - 1];   // how Claude keys this account's sidebar groups
                     account = account.Substring(0, Math.Min(8, account.Length));
@@ -258,32 +241,14 @@ namespace DandyPicker
                 if (!fresh && running != null && (DateTime.UtcNow - runningAt).TotalSeconds < 5) return running;
             }
             var profiles = LoadProfiles();
-            var byBase = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in profiles) byBase[Path.GetFileName(p.DataDir)] = p.Name;
             var r = new Running();
             foreach (var dir in DandyPicker.Profiles.RunningDirs())
             {
-                var p = profiles.FirstOrDefault(x => string.Equals(x.DataDir, Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+                var p = profiles.FirstOrDefault(x => Platform.SamePath(x.DataDir, Platform.Trim(Path.GetFullPath(dir))));
                 if (p != null) r.Profiles.Add(p.Name);
             }
-            // Each open chat runs a Claude Code process that resumes (or starts) its transcript.
-            try
-            {
-                using (var q = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='claude.exe'"))
-                {
-                    foreach (ManagementObject pr in q.Get())
-                    {
-                        string cmd = pr["CommandLine"] as string;
-                        if (string.IsNullOrEmpty(cmd) || cmd.Contains("--type=")) continue;
-                        var id = Regex.Match(cmd, "--(?:resume|session-id)[= ]\"?([0-9a-f-]{36})");
-                        if (!id.Success) continue;
-                        var exe = Regex.Match(cmd, @"Roaming[\\/]([^\\/]+)[\\/]claude-code[\\/]", RegexOptions.IgnoreCase);
-                        string prof;
-                        r.Open[id.Groups[1].Value] = exe.Success && byBase.TryGetValue(exe.Groups[1].Value, out prof) ? prof : "?";
-                    }
-                }
-            }
-            catch { }
+            foreach (var chat in Platform.OpenChats(profiles.ConvertAll(p => p.DataDir)))
+                r.Open[chat.Transcript] = profiles.LastOrDefault(p => chat.DataDir != null && Platform.SamePath(p.DataDir, chat.DataDir))?.Name ?? "?";
             lock (Gate) { running = r; runningAt = DateTime.UtcNow; }
             return r;
         }
@@ -383,7 +348,7 @@ namespace DandyPicker
                             }
                         }
                         catch { continue; }
-                        var parts = f.Split('\\');
+                        var parts = f.Split(Path.DirectorySeparatorChar);
                         var rec = new AppRecord
                         {
                             Profile = prof.Name,
@@ -674,7 +639,7 @@ namespace DandyPicker
                             d.Items.Add(it);
                             string name = Str(b["name"]);
                             string fp = Str((b["input"] as JsonObject)?["file_path"]);
-                            bool scratch = fp.Replace('/', '\\').IndexOf(@"\temp\claude\", StringComparison.OrdinalIgnoreCase) >= 0;
+                            bool scratch = Regex.IsMatch(fp, @"[\\/]te?mp[\\/]claude(-\d+)?[\\/]", RegexOptions.IgnoreCase);
                             if (fp.Length > 0 && !scratch && (name == "Edit" || name == "Write" || name == "MultiEdit" || name == "NotebookEdit"))
                             {
                                 Dictionary<string, int> ops;
@@ -756,7 +721,7 @@ namespace DandyPicker
                 "will continue this work: the goal, what was decided, what was built or changed, where it stopped, open " +
                 "questions, and the concrete next steps. Use short headed sections, under 400 words. Output only the summary.";
             Directory.CreateDirectory(HandoffsDir);
-            var psi = new ProcessStartInfo("claude.cmd")
+            var psi = new ProcessStartInfo(Platform.ClaudeCli)
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = HandoffsDir,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -811,7 +776,7 @@ namespace DandyPicker
         static string SafeTranscript(string p)
         {
             var full = Path.GetFullPath(p ?? "");
-            if (!full.StartsWith(Path.GetFullPath(ProjectsDir) + "\\", StringComparison.OrdinalIgnoreCase) || !full.EndsWith(".jsonl") || !File.Exists(full))
+            if (!Platform.IsUnder(full, Path.GetFullPath(ProjectsDir)) || !full.EndsWith(".jsonl") || !File.Exists(full))
                 throw new InvalidOperationException("That isn't a session transcript.");
             return full;
         }
@@ -1155,14 +1120,16 @@ namespace DandyPicker
 
         static string Norm(string p)
         {
-            try { return Path.GetFullPath(p ?? "").TrimEnd('\\', '/').ToLowerInvariant(); } catch { return (p ?? "").ToLowerInvariant(); }
+            string full = p ?? "";
+            try { full = Platform.Trim(Path.GetFullPath(full)); } catch { }
+            return Platform.SamePath("a", "A") ? full.ToLowerInvariant() : full;   // only where case doesn't matter
         }
 
         public static bool InFolder(string cwd, string folder)
         {
             if (string.IsNullOrEmpty(cwd)) return false;
             string c = Norm(cwd), f = Norm(folder);
-            return c == f || c.StartsWith(f + "\\");
+            return c == f || Platform.IsUnder(c, f);
         }
 
         public static void AddLink(string folder, List<string> profiles)

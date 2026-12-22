@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DandyPicker
+Comment=Pick which Claude account to open
+Exec=dandypicker
+Icon=dandypicker
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=dandypicker
