@@ -346,7 +346,7 @@ namespace DandyPicker
             if (best == null) return null;
 
             byte[] aes = Platform.ReadKey(Path.Combine(bestDir, "Local State"));
-            SQLitePCL.Batteries_V2.Init();   // the system's own SQLite
+            Platform.InitSqlite();
 
             // Read a copy, so Claude's own file is never touched.
             string copy = Path.Combine(Path.GetTempPath(), "dandypicker-" + Guid.NewGuid().ToString("N"));

@@ -235,6 +235,17 @@ namespace DandyPicker
             return BitConverter.ToUInt32(b, 136) + ":" + BitConverter.ToUInt32(b, 140) + ":" + BitConverter.ToUInt64(b, 32);
         }
 
+        // The system's own SQLite. Its plain name, libsqlite3.so, only comes with developer packages on
+        // most distros, so ask for the name every install has.
+        public static void InitSqlite() { sqlite.Value.ToString(); }
+        static readonly Lazy<bool> sqlite = new Lazy<bool>(() =>
+        {
+            NativeLibrary.SetDllImportResolver(typeof(SQLitePCL.SQLite3Provider_sqlite3).Assembly,
+                (name, assembly, path) => name == "sqlite3" ? NativeLibrary.Load("libsqlite3.so.0") : IntPtr.Zero);
+            SQLitePCL.Batteries_V2.Init();
+            return true;
+        });
+
         // ---------- Claude's encryption ----------
         //
         // As in Chromium on Linux: AES-128-CBC with a key made from a password. Values that start with

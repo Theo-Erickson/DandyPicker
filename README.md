@@ -197,6 +197,8 @@ DandyPicker comes as:
   Install it with `sudo apt install ./DandyPicker-linux-x64.deb`.
 - **Any other distro**: `DandyPicker-linux-x64.tar.gz`. Unpack it and run
   `./install.sh`, which needs no root (`./install.sh --uninstall` removes it).
+  If the system lacks a library it needs, the installer says which and how to
+  get it.
   Fedora, Arch and others need an unofficial Claude Desktop package. If yours
   isn't on the PATH as `claude-desktop`, set `DANDYPICKER_CLAUDE` to its path.
 

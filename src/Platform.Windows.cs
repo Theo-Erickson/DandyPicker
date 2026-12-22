@@ -198,6 +198,9 @@ namespace DandyPicker
             catch { return null; }
         }
 
+        // Windows' own SQLite.
+        public static void InitSqlite() { SQLitePCL.Batteries_V2.Init(); }
+
         // ---------- Claude's encryption ----------
 
         // The profile's key, kept in "Local State" and protected by Windows for this user.

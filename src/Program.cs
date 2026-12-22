@@ -47,6 +47,8 @@ namespace DandyPicker
 
                 AppBuilder.Configure<App>()
                     .UsePlatformDetect()
+                    // A Linux system can have no fonts at all, and Avalonia won't start without a default.
+                    .With(new Avalonia.Media.FontManagerOptions { DefaultFamilyName = OperatingSystem.IsLinux() ? Ui.UiFont.ToString() : null })
                     .With(new Win32PlatformOptions { OverlayPopups = true })
                     .With(new X11PlatformOptions { OverlayPopups = true, WmClass = "dandypicker" })
                     .SetupWithoutStarting();

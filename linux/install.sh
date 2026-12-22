@@ -22,4 +22,23 @@ install -m 644 dandypicker.png "$icon"
 # The full path, since ~/.local/bin isn't on every desktop's PATH.
 sed "s|^Exec=.*|Exec=\"$app\"|" dandypicker.desktop > "$menu"
 echo "Installed DandyPicker. It's in your app menu, or run $app"
+
+# Desktops nearly always have these already. Without them the app would close as soon as it opened.
+PATH="$PATH:/usr/sbin:/sbin"
+if command -v ldconfig >/dev/null; then
+  have=$(ldconfig -p)
+  missing=
+  for lib in libicuuc.so libssl.so libX11.so.6 libICE.so.6 libSM.so.6 libfontconfig.so.1 libsqlite3.so.0 libstdc++.so.6; do
+    case "$have" in *"$lib"*) ;; *) missing="$missing $lib" ;; esac
+  done
+  if [ -n "$missing" ]; then
+    echo
+    echo "DandyPicker won't open yet: this system is missing$missing."
+    if command -v apt-get >/dev/null; then echo "Install the .deb instead, which brings them along."
+    elif command -v dnf >/dev/null; then echo "Run: sudo dnf install libicu openssl-libs libX11 libICE libSM fontconfig sqlite-libs libstdc++ libsecret"
+    elif command -v pacman >/dev/null; then echo "Run: sudo pacman -Syu --needed icu openssl libx11 libice libsm fontconfig sqlite gcc-libs libsecret"
+    else echo "Install them with your package manager."; fi
+    echo
+  fi
+fi
 command -v claude-desktop >/dev/null || echo "Claude Desktop isn't on your PATH yet; see https://code.claude.com/docs/en/desktop-linux"
