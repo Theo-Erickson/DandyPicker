@@ -40,7 +40,7 @@ namespace DandyPicker
 
         // ---------- finding programs ----------
 
-        static string Find(string program)
+        internal static string Find(string program)
         {
             var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':')
                 .Concat(new[] { "/usr/bin", "/usr/local/bin", Path.Combine(Home, ".local", "bin") });   // an app menu's PATH can be short
@@ -84,6 +84,13 @@ namespace DandyPicker
                 try { using (var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly)) c.Connect(2000); } catch { }
                 return null;
             }
+        }
+
+        // Says something when DandyPicker has no window of its own to say it in.
+        public static void Alert(string text)
+        {
+            Console.Error.WriteLine(text);
+            try { StartDetached("notify-send", "--app-name=DandyPicker", "DandyPicker", text); } catch { }
         }
 
         // Calls 'show' (on a background thread) when another copy is started.
@@ -214,6 +221,9 @@ namespace DandyPicker
                 "[Desktop Entry]\nType=Application\nName=" + Value(name) + "\nComment=Claude Desktop, opened by DandyPicker\n" +
                 "Exec=" + Value(exec) + "\nIcon=claude-desktop\nTerminal=false\nCategories=Utility;Development;\n", new UTF8Encoding(false));
         }
+
+        // A .desktop file's Exec value for running 'program' with these arguments.
+        internal static string DesktopExec(string program, params string[] args) { return Value(string.Join(" ", args.Prepend(program).Select(ExecArg))); }
 
         // One argument of a .desktop file's Exec line, quoted as the Desktop Entry spec asks.
         static string ExecArg(string s) { return "\"" + Regex.Replace(s, "([\"`$\\\\])", "\\$1").Replace("%", "%%") + "\""; }

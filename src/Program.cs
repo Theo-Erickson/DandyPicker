@@ -41,9 +41,16 @@ namespace DandyPicker
         static void Main(string[] args)
         {
             DemoUsage = Array.IndexOf(args, "--demo-usage") >= 0;
+            string link = Links.FromArgs(args);                  // we were started to open a claude:// link
+            if (link == null && Links.IsLinkStart(args)) return;   // ...but not one that's safe to pass on
             using (var instance = Platform.TakeInstance())
             {
-                if (instance == null) return;   // already open, and brought forward
+                if (instance == null)   // already open, and brought forward
+                {
+                    if (link != null && !Links.SendToOpen(link))
+                        Platform.Alert("The DandyPicker that's open didn't take the claude:// link. Close it, then click the link again.");
+                    return;
+                }
 
                 AppBuilder.Configure<App>()
                     .UsePlatformDetect()
@@ -60,9 +67,10 @@ namespace DandyPicker
                 };
                 try
                 {
-                    var w = new MainWindow();
+                    var w = new MainWindow(link);
                     var done = new CancellationTokenSource();
                     w.Closed += delegate { done.Cancel(); };
+                    Links.Listen(l => Dispatcher.UIThread.Post(() => w.LinkArrived(l)), done.Token);
                     w.Show();
                     Platform.OnSecondInstance(() => Dispatcher.UIThread.Post(() =>
                     {

@@ -55,6 +55,11 @@ namespace DandyPicker
             return null;
         }
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int MessageBoxW(IntPtr owner, string text, string title, uint type);
+
+        // Says something when DandyPicker has no window of its own to say it in.
+        public static void Alert(string text) { MessageBoxW(IntPtr.Zero, text, Program.Title, 0x30); }
+
         // Calls 'show' when another copy is started. Not needed here: that copy finds the window itself.
         public static void OnSecondInstance(Action show) { }
 

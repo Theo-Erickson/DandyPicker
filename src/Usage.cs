@@ -20,6 +20,8 @@ namespace DandyPicker
         public string skipUpdate { get; set; }   // the update "Not now" was clicked for (UpdateInfo.Key)
         public string updateChannel { get; set; }   // commits, releases or off; null = Updater.Channel's pick
 
+        public bool handleLinks { get; set; }   // DandyPicker is registered to open claude:// links (Links.cs)
+
         static readonly string File_ = Path.Combine(Platform.StateDir, "settings.json");
 
         public static Settings Load()

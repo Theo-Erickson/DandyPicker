@@ -10,7 +10,14 @@ menu="$data/applications/dandypicker.desktop"
 icon="$data/icons/hicolor/256x256/apps/dandypicker.png"
 
 if [ "$1" = "--uninstall" ]; then
-  rm -f "$app" "$menu" "$icon"
+  # Give claude:// links back to the app that had them, if DandyPicker was opening them.
+  links="$data/applications/dandypicker-links.desktop"
+  was=$(sed -n 's/^X-DandyPicker-Previous=//p' "$links" 2>/dev/null || true)
+  if [ -n "$was" ] && command -v xdg-mime >/dev/null &&
+     [ "$(xdg-mime query default x-scheme-handler/claude)" = dandypicker-links.desktop ]; then
+    xdg-mime default "$was" x-scheme-handler/claude
+  fi
+  rm -f "$app" "$menu" "$icon" "$links"
   echo "Removed DandyPicker. Its settings are still in ${XDG_CONFIG_HOME:-$HOME/.config}/DandyPicker."
   exit 0
 fi

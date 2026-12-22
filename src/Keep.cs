@@ -13,14 +13,14 @@ namespace DandyPicker
     // Claude can't be stopped from deleting a chat, so DandyPicker keeps what it would need ahead of
     // time and notices the deletion afterwards. When Claude deletes a chat it removes the chat's
     // sidebar record (local_<id>.json) and leaves a deleted_<id> marker in its place; it may remove
-    // the transcript too. So, while DandyPicker runs:
+    // the transcript too, leaving <transcript id>.desktop-released.json ("reason": "delete"). So, while DandyPicker runs:
     //   - every sidebar record is copied (they're a few KB) to session-share/keep/records, and
     //   - every transcript gets a hard link in session-share/keep/transcripts. A hard link is a second
     //     name for the same file, so it takes no space while the original is there, keeps the data if
     //     the original is deleted, and always shows the latest messages.
     // When a record goes and its deleted_ marker appears, the chat is listed as deleted. Restoring puts
-    // the record (and the transcript, if it went) back and removes the marker; that's only done while
-    // the profile is closed. After 'days' (30 by default) a deleted chat's copies are let go.
+    // the record (and the transcript, if it went) back and removes both markers (backed up first);
+    // that's only done while the profile is closed. After 'days' (30 by default) a deleted chat's copies are let go.
     // A chat made and deleted while DandyPicker wasn't running can't be kept.
 
     public class DeletedChat
@@ -29,6 +29,7 @@ namespace DandyPicker
         public List<string> Transcripts = new List<string>();   // transcript ids, newest first
         public DateTime DeletedAt;
         public string TranscriptPath;   // where to read it now (the original, or the kept link), or null
+        public string RestoredPath;     // where that transcript is once restored, or null
         public DateTime Expires;
     }
 
@@ -305,7 +306,10 @@ namespace DandyPicker
                 foreach (var id in d.Transcripts)
                 {
                     string found = FindTranscript(id);
-                    if (found != null) { d.TranscriptPath = found; break; }
+                    if (found == null) continue;
+                    d.TranscriptPath = found;
+                    d.RestoredPath = Platform.IsUnder(found, LinksDir) ? OriginalOf(found) : found;
+                    break;
                 }
                 list.Add(d);
             }
@@ -356,6 +360,15 @@ namespace DandyPicker
                         }
                     }
                 }
+                // Claude's note beside each transcript that its chat was deleted.
+                foreach (var idNode in e["transcripts"] as JsonArray ?? new JsonArray())
+                    foreach (var proj in SafeDirs(Sessions.ProjectsDir))
+                    {
+                        string note = Path.Combine(proj, Sessions.Str(idNode) + ".desktop-released.json");
+                        if (!File.Exists(note)) continue;
+                        Sessions.Backup(note, profile);
+                        File.Delete(note);
+                    }
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.Copy(shadow, path);
                 if (File.Exists(marker)) { Sessions.Backup(marker, profile); File.Delete(marker); }

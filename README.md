@@ -4,7 +4,7 @@
 
 <p align="center">
   <img alt="made with: C#" src="https://img.shields.io/badge/made%20with-C%23-ffe08a?style=flat-square&logo=dotnet&logoColor=white">
-  <img alt="version: 2.1.0" src="https://img.shields.io/badge/version-2.1.0-f2c14e?style=flat-square">
+  <img alt="version: 2.1.1" src="https://img.shields.io/badge/version-2.1.1-f2c14e?style=flat-square">
   <img alt="platform: Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2a3150?style=flat-square">
   <img alt=".NET: 10" src="https://img.shields.io/badge/.NET-10-512bd4?style=flat-square">
 </p>
@@ -31,7 +31,7 @@ Run Claude Desktop with more than one account at the same time, e.g. work and pe
 </table>
 
 > [!NOTE]
-> Plan usage is off by default. Turning it on reads each profile's sign-in token and sends it to api.anthropic.com only; see [Plan usage](#plan-usage-off-by-default).
+> Plan usage is off by default. Turning it on reads each profile's sign-in and sends it to Anthropic only (api.anthropic.com or claude.ai); see [Plan usage](#plan-usage-off-by-default).
 
 ## What it does
 
@@ -40,7 +40,7 @@ Run Claude Desktop with more than one account at the same time, e.g. work and pe
 - **Plan usage at a glance, if you want it.** Opt in to see each profile's session and weekly usage as rings round its flower.
 - **Sessions across accounts.** Read any Claude Code chat from any profile, put it in another profile's sidebar, keep the copies in sync on their own, or link a project folder so its chats sync between profiles when you click.
 - **A way back.** Unarchive a chat, or restore one deleted in Claude for up to 30 days.
-- **Sign-in hand-off.** It catches the `claude://` sign-in link from your clipboard and sends it to the profile that asked.
+- **Links to the right profile.** Turn on **Claude links** and DandyPicker opens `claude://` links itself, sign-in included, and asks which profile gets each one.
 
 ## How it works
 
@@ -61,6 +61,8 @@ with circuit-board roots. When the window opens they grow in one after another.
   closes, its seeds wilt toward the ground and its leaves fold up.
 - **Click the plant** to customize it: name, color, waviness, stem bend and
   seed tips. Hovering makes it sway.
+- **The bell** counts what needs you: an update, chats out of sync, a sign-in
+  link on the clipboard. Click it to show or hide them over the plants.
 - **⋯ menu**: **Customize**, **Send sign-in link** (see below), **Open data
   folder**, **Desktop shortcut** and **Remove from list**. Removing never
   deletes the profile's data folder.
@@ -91,7 +93,7 @@ week, coral when nearly out), with the reset times under its name.
 There's no public API for this, so it's off unless you turn it on, and turning
 it on first explains what it does. When on, DandyPicker reads the sign-in token
 Claude Desktop keeps in each profile's `config.json` (decrypting it with your
-Windows account's key, as Claude does) and sends it to api.anthropic.com only,
+Windows account's key, as Claude does) and sends it to api.anthropic.com,
 every few minutes, to the usage address Claude Code's `/usage` uses. It never
 renews the token, so it can't sign a profile out. Claude keeps the token fresh
 while the profile is open; once it has expired, DandyPicker falls back to the
@@ -123,8 +125,8 @@ copies up to the most recently used one, keeps the nesting, and fills in
 same-named groups. Linked folders only sync when you click.
 
 **Out of sync** lists every chat in two or more sidebars whose copies have
-drifted apart, and which profile is behind; the Profiles tab shows a strip when
-there are any. Tick **Keep in sync automatically** on a chat and DandyPicker
+drifted apart, and which profile is behind; the bell on the Profiles tab says so
+when there are any. Tick **Keep in sync automatically** on a chat and DandyPicker
 brings the copies behind up to date by itself, once a minute and whenever a
 profile closes, as soon as the profiles behind are closed. Open profiles are
 never written to.
@@ -136,8 +138,9 @@ copy of every sidebar record and a hard link to every transcript (a second name
 for the same file: no extra space while the original is there) in
 `~\.claude\session-share\keep`. When a chat's record goes and Claude's
 `deleted_` marker appears, it's listed for 30 days (or 7 to 90, or off), with
-**Restore**, **Read** and **Delete now**. Restoring puts the record and
-transcript back and removes the marker. A chat made and deleted while
+**Restore**, **Read** and **Delete now**; **Read** opens the chat's page, which
+has **Restore** too. Restoring puts the record and transcript back and removes
+Claude's delete markers (backed up first). A chat made and deleted while
 DandyPicker wasn't running can't be kept, and a deleted chat's transcript keeps
 using disk space until it's let go.
 
@@ -156,15 +159,35 @@ into a new session; **+ AI summary** adds a written summary from `claude -p`.
 ## Signing a new profile in
 
 Google sign-in finishes in your browser, which hands the result back with a
-`claude://` link. Windows always sends those links to the default Claude
-window, never to the profile that asked. So:
+`claude://` link. Windows normally sends those links to the default Claude
+window, never to the profile that asked. DandyPicker can open them instead:
 
-1. Open the new profile and start signing in from its window.
-2. When the browser asks "Open Claude?", cancel.
-3. Right-click the page's Open Claude button and copy the link.
-4. Switch back to DandyPicker. It sees the `claude://` link on the clipboard
-   and shows a **Send to <profile>** button for each running profile. You can
-   also paste the link yourself from the profile's ⋯ menu.
+1. At the bottom of the Profiles tab, click **Claude links: off ▾** and choose
+   **Ask which profile**.
+2. In the Windows settings page that opens, choose DandyPicker for `CLAUDE`.
+   Windows only lets you make that choice yourself. Until you do, DandyPicker
+   shows **one step left**. On Linux there's no such page: it's on right away.
+3. Open the new profile and start signing in from its window. When the browser
+   comes back, DandyPicker asks which profile gets the link: pick that one.
+
+This covers every `claude://` link, such as a page's **Open in Claude** button,
+even when the page never shows the link. DandyPicker starts if it's closed.
+Any website can open such a link, so nothing is passed on until you pick a
+profile, and links with characters that could add options to Claude's command
+line are ignored.
+
+It registers for your Windows account only (no admin rights) and updates the
+path at each start. Turn it **Off** in the same menu before deleting
+`DandyPicker.exe`, or Claude links may stop opening.
+
+On Linux it registers with `xdg-mime` (from `xdg-utils`), and takes the links
+back while it's open if Claude makes itself the default again. Turning it off
+gives them back to the app that had them.
+
+Without it, if the page lets you copy its link: cancel the browser's "Open
+Claude?" prompt, copy the link and switch back to DandyPicker, which shows a
+**Send to <profile>** button for each running profile. You can also paste the
+link from the profile's ⋯ menu.
 
 ## See it in action
 
@@ -247,7 +270,7 @@ between the two systems is in `src/Platform.Windows.cs` and
 **Updates: ... ▾** at the bottom of the Profiles tab picks how DandyPicker keeps
 itself up to date, shows which version and commit it is, and has **Check now**.
 It checks when it starts and every six hours, and changes nothing until you say
-so: a strip offers the update, **Update...** shows what's new and asks first,
+so: the bell offers the update, **Update...** shows what's new and asks first,
 and **Not now** hides it until there's something newer.
 
 - **New releases** (the default for a downloaded .exe): asks GitHub for this

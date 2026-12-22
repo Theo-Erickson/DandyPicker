@@ -359,6 +359,7 @@ namespace DandyPicker
 
             var origin = d.Records.Count > 0
                 ? string.Join("; ", d.Records.Select(r => r.Profile + " (account " + r.Account + ")" + (r.Archived ? ", archived" : "")))
+                : DeletedOf(path).Count > 0 ? string.Join("; ", DeletedOf(path).Select(x => "Deleted from " + x.Profile + " " + x.DeletedAt.ToString("yyyy-MM-dd HH:mm")))
                 : "No sidebar record in any profile (a terminal session, or its record was removed)";
             var originGrid = Facts(
                 "Account / profile", origin, "Project folder", m.Cwd.Length > 0 ? m.Cwd : "?", "Git branch", m.Branch.Length > 0 ? m.Branch : "—",
@@ -451,6 +452,24 @@ namespace DandyPicker
         Control SidebarsCard(SessionDetail d, string path)
         {
             var body = new List<Control>();
+            var gone = DeletedOf(path);
+            if (d.AppSessionId == null && gone.Count > 0)
+            {
+                body.Add(Ui.Text("This chat was deleted in Claude. DandyPicker kept a copy, so it can go back in the sidebar it was deleted from.", 13, "Muted"));
+                foreach (var x in gone)
+                {
+                    int left = (int)Math.Ceiling((x.Expires - DateTime.Now).TotalDays);
+                    var who = Ui.Stack(1, Ui.Text(x.Profile, 14, "Text", FontWeights.SemiBold),
+                        Ui.Text("Deleted " + x.DeletedAt.ToString("yyyy-MM-dd HH:mm") + " · " + (left <= 1 ? "goes today" : left + " days left"), 12, "Muted"));
+                    var restore = NeedsClosed(RestoreBtn(x, x.RestoredPath), x.Profile);
+                    var dock = new DockPanel();
+                    DockPanel.SetDock(restore, Dock.Right);
+                    dock.Children.Add(restore);
+                    dock.Children.Add(who);
+                    body.Add(dock);
+                }
+                return Card("Recently deleted", body.ToArray());
+            }
             if (d.AppSessionId == null)
             {
                 body.Add(Ui.Text("This session isn't in any profile's sidebar (it was started from a terminal, or its record was removed), so there's nothing to share. Make a handoff below instead.", 13, "Muted"));
@@ -495,6 +514,12 @@ namespace DandyPicker
                         });
                         buttons.Add(NeedsClosed(remove, pn));
                     }
+                }
+                else if (gone.Any(x => x.Profile == pn))
+                {
+                    var x = gone.First(y => y.Profile == pn);
+                    state = "Deleted " + x.DeletedAt.ToString("yyyy-MM-dd HH:mm");
+                    buttons.Add(NeedsClosed(RestoreBtn(x, path), pn));
                 }
                 else
                 {
@@ -568,12 +593,12 @@ namespace DandyPicker
             {
                 var r = await Task.Run(work);
                 flash = ok(r);
+                if (path != null) current = path;   // Refresh redraws it (once, with the result)
             }
             catch (Exception e)
             {
                 Dialogs.Info(Owner, "That didn't work", e.Message);
             }
-            if (path != null && current != path) current = path;   // Refresh redraws it (once, with the result)
             await Refresh(true);
         }
 
@@ -813,6 +838,24 @@ namespace DandyPicker
             SetPage(p, true);
         }
 
+        // The Recently deleted entries for the chat whose transcript this is.
+        List<DeletedChat> DeletedOf(string path)
+        {
+            string id = System.IO.Path.GetFileNameWithoutExtension(path);
+            return deleted.Where(d => d.Transcripts.Contains(id, StringComparer.OrdinalIgnoreCase)).ToList();
+        }
+
+        // Puts a deleted chat back, then shows 'path' (null: stay on the list).
+        Button RestoreBtn(DeletedChat d, string path)
+        {
+            var b = Ui.IconBtn("restore", "Restore", null, "BtnPrimary");
+            b.Click += delegate
+            {
+                Act(() => Keep.Restore(d.Key), "Restored “" + d.Title + "” to " + d.Profile + ". It's back in the sidebar next time " + d.Profile + " opens.", path);
+            };
+            return b;
+        }
+
         Control DeletedRow(DeletedChat d)
         {
             int left = (int)Math.Ceiling((d.Expires - DateTime.Now).TotalDays);
@@ -821,12 +864,8 @@ namespace DandyPicker
             var lines = Ui.Stack(3, Ui.Text(d.Title, 15, "Text", FontWeights.SemiBold), Ui.Text(meta, 12.5, "Muted"));
             if (d.TranscriptPath == null) lines.Children.Add(Ui.Text("Its transcript wasn't kept (it was gone before DandyPicker saw it), so only the sidebar entry comes back.", 12.5, "WarnText"));
 
-            var restore = Ui.IconBtn("restore", "Restore", null, "BtnPrimary");
+            var restore = RestoreBtn(d, null);
             string key = d.Key;
-            restore.Click += delegate
-            {
-                Act(() => Keep.Restore(key), "Restored “" + d.Title + "” to " + d.Profile + ".", null);
-            };
             var read = Ui.Btn("Read", delegate { ShowSession(d.TranscriptPath); });
             read.IsEnabled = d.TranscriptPath != null;
             var forget = Ui.Btn("Delete now", delegate
