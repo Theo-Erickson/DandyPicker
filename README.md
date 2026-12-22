@@ -4,7 +4,7 @@
 
 <p align="center">
   <img alt="made with: C#" src="https://img.shields.io/badge/made%20with-C%23-ffe08a?style=flat-square&logo=dotnet&logoColor=white">
-  <img alt="version: 2.1.0" src="https://img.shields.io/badge/version-2.1.0-f2c14e?style=flat-square">
+  <img alt="version: 2.1.1" src="https://img.shields.io/badge/version-2.1.1-f2c14e?style=flat-square">
   <img alt="platform: Windows" src="https://img.shields.io/badge/platform-Windows-2a3150?style=flat-square">
   <img alt=".NET: 10" src="https://img.shields.io/badge/.NET-10-512bd4?style=flat-square">
 </p>
