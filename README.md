@@ -61,6 +61,8 @@ with circuit-board roots. When the window opens they grow in one after another.
   closes, its seeds wilt toward the ground and its leaves fold up.
 - **Click the plant** to customize it: name, color, waviness, stem bend and
   seed tips. Hovering makes it sway.
+- **The bell** counts what needs you: an update, chats out of sync, a sign-in
+  link on the clipboard. Click it to show or hide them over the plants.
 - **⋯ menu**: **Customize**, **Send sign-in link** (see below), **Open data
   folder**, **Desktop shortcut** and **Remove from list**. Removing never
   deletes the profile's data folder.
@@ -122,8 +124,8 @@ copies up to the most recently used one, keeps the nesting, and fills in
 same-named groups. Linked folders only sync when you click.
 
 **Out of sync** lists every chat in two or more sidebars whose copies have
-drifted apart, and which profile is behind; the Profiles tab shows a strip when
-there are any. Tick **Keep in sync automatically** on a chat and DandyPicker
+drifted apart, and which profile is behind; the bell on the Profiles tab says so
+when there are any. Tick **Keep in sync automatically** on a chat and DandyPicker
 brings the copies behind up to date by itself, once a minute and whenever a
 profile closes, as soon as the profiles behind are closed. Open profiles are
 never written to.
@@ -233,7 +235,7 @@ $fs = [IO.File]::Create("$PWD\claude.ico"); [Drawing.Icon]::ExtractAssociatedIco
 **Updates: ... ▾** at the bottom of the Profiles tab picks how DandyPicker keeps
 itself up to date, shows which version and commit it is, and has **Check now**.
 It checks when it starts and every six hours, and changes nothing until you say
-so: a strip offers the update, **Update...** shows what's new and asks first,
+so: the bell offers the update, **Update...** shows what's new and asks first,
 and **Not now** hides it until there's something newer.
 
 - **New releases** (the default for a downloaded .exe): asks GitHub for this

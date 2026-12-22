@@ -9,8 +9,8 @@ using Avalonia.Input.Platform;
 namespace DandyPicker
 {
     // "Seed Field": a headline, a plant per profile (soil, circuit-trace roots, a stem with a
-    // leaf per place in the list, and the dandelion), and a strip at the bottom when a
-    // sign-in link drifts onto the clipboard. Everything grows in when the window opens.
+    // leaf per place in the list, and the dandelion), and a bell that opens the notices (updates,
+    // chats out of sync, a sign-in link on the clipboard). Everything grows in when the window opens.
     class MainWindow : Window
     {
         List<Profile> profiles;
@@ -34,6 +34,11 @@ namespace DandyPicker
         readonly Button usageBtn;
         readonly WrapPanel field;
         readonly StackPanel bottom;
+
+        // The bell in the headline, and the panel of notices it shows over the plants.
+        readonly Button bell;
+        readonly StackPanel notices = new StackPanel { Spacing = 10 };
+        readonly Flyout noticesPopup;
         readonly DispatcherTimer timer;
 
         // Two tabs: the plants, and Sessions (made the first time it's picked).
@@ -79,7 +84,18 @@ namespace DandyPicker
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             usageBtn = Ui.IconBtn("gauge", "", ToggleUsage, "BtnPillOutline", "Text");
             var plant = Ui.IconBtn("plus", "Plant a profile", AddProfile, "BtnPillOutline", "Text");
-            var buttons = Ui.Row(8, usageBtn, plant);
+            bell = Ui.IconBtn("bell", null, ShowNotices, "BtnPillOutline", "Text");
+            ((StackPanel)bell.Content).Children.Add(new ContentControl { VerticalAlignment = VerticalAlignment.Center });
+            bell.MinWidth = 0;
+            bell.Padding = new Thickness(16, 0);
+            var noticesCard = Ui.Panel(notices, 12, "Panel", "Line");
+            noticesCard.Width = 560;
+            noticesCard.SetValue(Avalonia.Controls.Documents.TextElement.FontFamilyProperty, Ui.UiFont);   // a popup doesn't get the window's
+            noticesCard.Margin = new Thickness(12, 6, 12, 12);
+            noticesCard.BoxShadow = Ui.Shadow();
+            noticesPopup = new Flyout { Content = noticesCard, Placement = PlacementMode.BottomEdgeAlignedRight };
+            noticesPopup.FlyoutPresenterClasses.Add("bare");
+            var buttons = Ui.Row(8, bell, usageBtn, plant);
             buttons.VerticalAlignment = VerticalAlignment.Bottom;
             DockPanel.SetDock(buttons, Dock.Right);
             head.Children.Add(buttons);
@@ -191,6 +207,7 @@ namespace DandyPicker
         // The Sessions tab, narrowed to 'profile' if given.
         void ShowSessions(string profile, bool outOfSyncPage = false)
         {
+            noticesPopup.Hide();
             bool first = sessionsView == null;
             if (first)
             {
@@ -269,11 +286,7 @@ namespace DandyPicker
                     Ui.Text("Claude Desktop isn't installed", 14, "ErrText", FontWeights.SemiBold),
                     Ui.Text("DandyPicker looks for it at " + Profiles.ClaudeAlias + ". Install it from claude.ai/download, then reopen DandyPicker.", 12.5, "ErrText"))));
             }
-            var upd = UpdateStrip();
-            if (upd != null) bottom.Children.Add(upd);
-            if (settings.handleLinks && !linksDefault) bottom.Children.Add(LinksStrip());
-            if (outOfSync.Count > 0) bottom.Children.Add(SyncStrip());
-            if (clipLink != null) bottom.Children.Add(LinkStrip());
+            RenderNotices();
             var foot = new DockPanel();
             if (clipLink == null)
             {
@@ -287,6 +300,36 @@ namespace DandyPicker
             left.HorizontalAlignment = HorizontalAlignment.Left;
             foot.Children.Add(left);
             bottom.Children.Add(foot);
+        }
+
+        void RenderNotices()
+        {
+            notices.Children.Clear();
+            if (clipLink != null) notices.Children.Add(LinkStrip());
+            var upd = UpdateStrip();
+            if (upd != null) notices.Children.Add(upd);
+            if (settings.handleLinks && !linksDefault) notices.Children.Add(LinksStrip());
+            if (outOfSync.Count > 0) notices.Children.Add(SyncStrip());
+
+            int n = notices.Children.Count;
+            var badge = (ContentControl)((StackPanel)bell.Content).Children[1];
+            badge.Content = n > 0 ? Ui.Pill(n.ToString(), "WarnBg", "WarnText") : null;
+            badge.Margin = new Thickness(n > 0 ? 7 : 0, 0, 0, 0);
+            string label = n == 0 ? "No notifications" : n + (n == 1 ? " notification" : " notifications");
+            bell.Tip(label);
+            Avalonia.Automation.AutomationProperties.SetName(bell, label);
+            if (n == 0)
+            {
+                var none = Ui.Text("Nothing needs you right now.", 13.5, "Muted");
+                none.Margin = new Thickness(8, 6);
+                notices.Children.Add(none);
+            }
+        }
+
+        // Shows the notices under the bell. A click on the bell or anywhere else hides them again.
+        void ShowNotices()
+        {
+            if (body.Content == profilesPage && !noticesPopup.IsOpen) noticesPopup.ShowAt(bell);
         }
 
         Control PlantItem(Profile p, int index)
@@ -565,7 +608,7 @@ namespace DandyPicker
             DockPanel.SetDock(seed, Dock.Left);
             dock.Children.Add(seed);
 
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            var actions = new WrapPanel { ItemSpacing = 6, LineSpacing = 6 };
             foreach (var t in targets)
             {
                 var p = t;
@@ -576,9 +619,15 @@ namespace DandyPicker
             var dismiss = Ui.IconBtn("close", null, delegate { dismissedLink = clipLink; clipLink = null; Render(); }, "BtnRound");
             dismiss.CornerRadius = new CornerRadius(12);
             dismiss.Tip("Ignore this link");
-            actions.Children.Add(dismiss);
-            DockPanel.SetDock(actions, Dock.Right);
-            dock.Children.Add(actions);
+            DockPanel.SetDock(dismiss, Dock.Right);
+            dock.Children.Add(dismiss);
+            if (targets.Count > 0)
+            {
+                actions.HorizontalAlignment = HorizontalAlignment.Right;
+                actions.Margin = new Thickness(0, 12, 0, 0);
+                DockPanel.SetDock(actions, Dock.Bottom);
+                dock.Children.Insert(0, actions);
+            }
 
             var link = Ui.Line(clipLink, 12, "Muted");
             link.FontFamily = Ui.Mono;
@@ -600,7 +649,10 @@ namespace DandyPicker
             try { text = await Clipboard.TryGetTextAsync(); } catch { }
             string link = Links.Clean(text);
             if (link == dismissedLink) link = null;
-            if (link != clipLink) { clipLink = link; Render(); }
+            if (link == clipLink) return;
+            clipLink = link;
+            Render();
+            if (link != null) ShowNotices();   // just copied to be sent on: don't make them look for it
         }
 
         // Windows always routes claude:// links (e.g. the browser's sign-in hand-off) to
@@ -1040,6 +1092,7 @@ namespace DandyPicker
             string err = null;
             updating = "Starting the update...";
             Render();
+            ShowNotices();   // its progress
             try
             {
                 await Task.Run(() => Updater.Apply(u, text => Dispatcher.UIThread.Post(() => { updating = text; Render(); })));
