@@ -19,6 +19,9 @@ namespace DandyPicker
         bool refreshing, statusKnown;
         string clipLink;          // a claude:// link on the clipboard, if any
         string dismissedLink;     // ...that the user said to ignore
+        string arrivedLink;       // a claude:// link Windows passed to DandyPicker, not handled yet
+        bool askingLink;
+        bool linksDefault;        // Windows opens claude:// links with DandyPicker
 
         // The plants live as long as their profile, so a refresh doesn't make them grow again.
         readonly Dictionary<Profile, Button> plants = new Dictionary<Profile, Button>();
@@ -53,7 +56,8 @@ namespace DandyPicker
         string updating;          // progress while an update runs
         bool updated;             // the new .exe is in place: restart to use it
 
-        public MainWindow()
+        // 'link': the claude:// link Windows started DandyPicker to open, if any.
+        public MainWindow(string link)
         {
             Title = Program.Title;
             Width = 980; Height = 880; MinWidth = 640; MinHeight = 560;
@@ -66,6 +70,8 @@ namespace DandyPicker
             try { Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://DandyPicker/dandelion.ico"))); } catch { }
 
             profiles = Profiles.Load();
+            if (settings.handleLinks) { try { Links.Register(); } catch (Exception e) { Log("registering for claude:// links", e); } }
+            linksDefault = Links.IsDefault();
 
             var root = new DockPanel { Margin = new Thickness(56, 20, 56, 24) };
 
@@ -122,13 +128,14 @@ namespace DandyPicker
                 Housekeep(true);
                 DispatcherTimer.RunOnce(() => CheckForUpdate(false), TimeSpan.FromSeconds(4));
                 timer.Start();
+                if (link != null) LinkArrived(link);
             };
             ShowUsageButton();
             Render();
 
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             timer.Tick += delegate { RefreshStatus(); CheckClipboard(); RefreshUsage(false); Housekeep(false); CheckForUpdate(false); };
-            Activated += delegate { CheckClipboard(); RefreshUsage(false); };
+            Activated += delegate { CheckClipboard(); RefreshUsage(false); CheckLinksDefault(); };
             Closed += delegate { timer.Stop(); WindowTitles.Stop(); };
         }
 
@@ -264,6 +271,7 @@ namespace DandyPicker
             }
             var upd = UpdateStrip();
             if (upd != null) bottom.Children.Add(upd);
+            if (settings.handleLinks && !linksDefault) bottom.Children.Add(LinksStrip());
             if (outOfSync.Count > 0) bottom.Children.Add(SyncStrip());
             if (clipLink != null) bottom.Children.Add(LinkStrip());
             var foot = new DockPanel();
@@ -275,8 +283,9 @@ namespace DandyPicker
                 foot.Children.Add(how);
             }
             var updates = UpdatesLink();
-            updates.HorizontalAlignment = HorizontalAlignment.Left;
-            foot.Children.Add(updates);
+            var left = Ui.Row(18, updates, LinksLink());
+            left.HorizontalAlignment = HorizontalAlignment.Left;
+            foot.Children.Add(left);
             bottom.Children.Add(foot);
         }
 
@@ -527,8 +536,18 @@ namespace DandyPicker
 
         void ShowSignInHelp()
         {
+            if (settings.handleLinks && linksDefault)
+            {
+                Dialogs.Info(this, "Signing in a new profile",
+                    "1.  Open the new profile and start signing in from its window.\n" +
+                    "2.  When your browser asks to open DandyPicker, allow it.\n" +
+                    "3.  DandyPicker asks which profile gets the link: pick the one you started from.");
+                return;
+            }
             Dialogs.Info(this, "Signing in a new profile",
                 "Windows sends every claude:// link to the default Claude window, so a new profile never hears back from the browser. DandyPicker passes the link along instead.\n\n" +
+                "The easy way: turn on \"Claude links\" at the bottom of this window, and DandyPicker asks which profile gets each link.\n\n" +
+                "By hand, if the page lets you copy its link:\n" +
                 "1.  Open the new profile and start signing in from its window.\n" +
                 "2.  When your browser asks to open Claude, choose Cancel.\n" +
                 "3.  Right-click the page's Open Claude button and choose Copy link.\n" +
@@ -579,8 +598,8 @@ namespace DandyPicker
             if (Clipboard == null) return;
             string text = null;
             try { text = await Clipboard.TryGetTextAsync(); } catch { }
-            text = (text ?? "").Trim();
-            string link = text.StartsWith("claude://", StringComparison.OrdinalIgnoreCase) && text != dismissedLink ? text : null;
+            string link = Links.Clean(text);
+            if (link == dismissedLink) link = null;
             if (link != clipLink) { clipLink = link; Render(); }
         }
 
@@ -601,6 +620,124 @@ namespace DandyPicker
             clipLink = null;
             try { Clipboard?.ClearAsync(); } catch { }
             Render();
+        }
+
+        // ---------- opening claude:// links (Links.cs) ----------
+
+        // Windows passed DandyPicker a link: ask which profile gets it. If more arrive while it's
+        // asking (a second click on the page), the newest one is asked about next.
+        public async void LinkArrived(string link)
+        {
+            arrivedLink = link;
+            if (askingLink) return;
+            askingLink = true;
+            try
+            {
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                Activate();
+                while (arrivedLink != null)
+                {
+                    var now = await Task.Run(() => Profiles.RunningDirs());
+                    link = arrivedLink;
+                    var p = Dialogs.PickForLink(this, link, profiles, now);
+                    if (arrivedLink == link) arrivedLink = null;   // the same link twice is one question
+                    if (p == null || !Ready()) continue;
+                    Profiles.Launch(p, link);
+                    RefreshSoon();
+                }
+            }
+            catch (Exception e) { Program.Report(e); }
+            finally { askingLink = false; }
+        }
+
+        void CheckLinksDefault()
+        {
+            bool now = Links.IsDefault();
+            if (now == linksDefault) return;
+            linksDefault = now;
+            Render();
+        }
+
+        // "Claude links: ... ▾" at the bottom.
+        Control LinksLink()
+        {
+            string label = !settings.handleLinks ? "off" : linksDefault ? "ask which profile" : "one step left";
+            var b = Ui.Btn("Claude links: " + label + "  ▾", null, "BtnLink");
+            b.FontSize = 13;
+            b.Tip("What happens when a web page opens a claude:// link");
+            b.Click += delegate { ShowLinksMenu(b); };
+            return b;
+        }
+
+        void ShowLinksMenu(Control anchor)
+        {
+            Action close = null;
+            var list = new StackPanel { MinWidth = 300 };
+            Action<bool, string, string> pick = (value, title, sub) =>
+            {
+                var tick = Ui.Text(settings.handleLinks == value ? "✓" : "", 14, "Accent", FontWeights.SemiBold);
+                tick.Width = 16;
+                var r = Ui.Row(10, tick, Ui.Stack(1, Ui.Text(title, 13, "Text"), Ui.Text(sub, 11.5, "Muted")));
+                r.Margin = new Thickness(0, 5);
+                var b = new Button { Theme = Ui.Theme("Row"), Content = r };
+                b.Click += delegate { close(); if (settings.handleLinks != value) SetHandleLinks(value); };
+                list.Children.Add(b);
+            };
+            pick(true, "Ask which profile", "DandyPicker opens claude:// links and passes them on");
+            pick(false, "Off", "Links go to the default Claude");
+            if (settings.handleLinks)
+            {
+                var sep = new Border { Height = 1, Margin = new Thickness(6, 4, 6, 4) };
+                sep.SetResourceReference(Border.BackgroundProperty, "Border");
+                list.Children.Add(sep);
+                var win = new Button { Theme = Ui.Theme("Row"), Content = Ui.Row(10, Ui.Icon("shortcut", 16, "Muted"), Ui.Text("Windows' default apps...", 13, "Text")) };
+                win.Click += delegate { close(); OpenLinkSettings(); };
+                list.Children.Add(win);
+            }
+            var card = Ui.Panel(list, 6, "Panel", "Line");
+            card.Margin = new Thickness(12, 4, 12, 12);
+            card.BoxShadow = Ui.Shadow();
+            close = Ui.ShowPopup(anchor, card, PlacementMode.TopEdgeAlignedLeft);
+        }
+
+        void SetHandleLinks(bool on)
+        {
+            if (on && !Dialogs.Ask(this, "Let DandyPicker open Claude links?",
+                "Each time a web page opens a claude:// link, DandyPicker asks which profile gets it. That covers every Claude link, not just signing in.\n\n" +
+                "Windows wants you to confirm it: on the settings page that opens next, choose DandyPicker for CLAUDE.\n\n" +
+                "Turn this off here before you delete DandyPicker.exe, or Claude links may stop opening.",
+                "Turn on", "Cancel", true)) return;
+            bool wasDefault = linksDefault;
+            try
+            {
+                if (on) Links.Register(); else Links.Unregister();
+                settings.handleLinks = on;
+                settings.Save();
+            }
+            catch (Exception e)
+            {
+                Dialogs.Info(this, "That didn't work", e.Message);
+                return;
+            }
+            linksDefault = Links.IsDefault();
+            Render();
+            if (on && !linksDefault) OpenLinkSettings();
+            if (!on && wasDefault) Dialogs.Info(this, "Claude links are off", "DandyPicker no longer opens them. If Windows asks what to use the next time you click one, choose Claude.");
+        }
+
+        void OpenLinkSettings()
+        {
+            try { Links.OpenWindowsSettings(); }
+            catch (Exception e) { Dialogs.Info(this, "Couldn't open Windows settings", "Open Settings > Apps > Default apps > DandyPicker yourself.\n\n" + e.Message); }
+        }
+
+        // Turned on, but Windows still sends the links elsewhere.
+        Control LinksStrip()
+        {
+            return Ui.Banner("Info", Ui.Stack(2,
+                Ui.Text("One step left for Claude links", 14, "Text", FontWeights.SemiBold),
+                Ui.Text("In Windows' default apps, choose DandyPicker for CLAUDE.", 12.5, "Sub")),
+                Ui.Btn("Open Windows settings", OpenLinkSettings, "BtnPrimary"));
         }
 
         // ---------- status ----------

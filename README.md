@@ -40,7 +40,7 @@ Run Claude Desktop with more than one account at the same time, e.g. work and pe
 - **Plan usage at a glance, if you want it.** Opt in to see each profile's session and weekly usage as rings round its flower.
 - **Sessions across accounts.** Read any Claude Code chat from any profile, put it in another profile's sidebar, keep the copies in sync on their own, or link a project folder so its chats sync between profiles when you click.
 - **A way back.** Unarchive a chat, or restore one deleted in Claude for up to 30 days.
-- **Sign-in hand-off.** It catches the `claude://` sign-in link from your clipboard and sends it to the profile that asked.
+- **Links to the right profile.** Turn on **Claude links** and DandyPicker opens `claude://` links itself, sign-in included, and asks which profile gets each one.
 
 ## How it works
 
@@ -155,15 +155,31 @@ into a new session; **+ AI summary** adds a written summary from `claude -p`.
 ## Signing a new profile in
 
 Google sign-in finishes in your browser, which hands the result back with a
-`claude://` link. Windows always sends those links to the default Claude
-window, never to the profile that asked. So:
+`claude://` link. Windows normally sends those links to the default Claude
+window, never to the profile that asked. DandyPicker can open them instead:
 
-1. Open the new profile and start signing in from its window.
-2. When the browser asks "Open Claude?", cancel.
-3. Right-click the page's Open Claude button and copy the link.
-4. Switch back to DandyPicker. It sees the `claude://` link on the clipboard
-   and shows a **Send to <profile>** button for each running profile. You can
-   also paste the link yourself from the profile's ⋯ menu.
+1. At the bottom of the Profiles tab, click **Claude links: off ▾** and choose
+   **Ask which profile**.
+2. In the Windows settings page that opens, choose DandyPicker for `CLAUDE`.
+   Windows only lets you make that choice yourself. Until you do, DandyPicker
+   shows **one step left**.
+3. Open the new profile and start signing in from its window. When the browser
+   comes back, DandyPicker asks which profile gets the link: pick that one.
+
+This covers every `claude://` link, such as a page's **Open in Claude** button,
+even when the page never shows the link. DandyPicker starts if it's closed.
+Any website can open such a link, so nothing is passed on until you pick a
+profile, and links with characters that could add options to Claude's command
+line are ignored.
+
+It registers for your Windows account only (no admin rights) and updates the
+path at each start. Turn it **Off** in the same menu before deleting
+`DandyPicker.exe`, or Claude links may stop opening.
+
+Without it, if the page lets you copy its link: cancel the browser's "Open
+Claude?" prompt, copy the link and switch back to DandyPicker, which shows a
+**Send to <profile>** button for each running profile. You can also paste the
+link from the profile's ⋯ menu.
 
 ## See it in action
 

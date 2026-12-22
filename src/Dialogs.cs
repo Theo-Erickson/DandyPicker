@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace DandyPicker
 {
@@ -78,8 +79,8 @@ namespace DandyPicker
             err.IsVisible = false;
             var send = Ui.Btn("Send to " + p.name, delegate
             {
-                string url = (box.Text ?? "").Trim();
-                if (!url.StartsWith("claude://", StringComparison.OrdinalIgnoreCase))
+                string url = Links.Clean(box.Text);
+                if (url == null)
                 {
                     err.Text = "That isn't a claude:// link.";
                     err.IsVisible = true;
@@ -97,6 +98,43 @@ namespace DandyPicker
             w.Opened += delegate { box.Focus(); box.SelectAll(); };
             w.ShowModal();
             return result;
+        }
+
+        // Asks which profile gets a claude:// link that Windows passed to DandyPicker. Returns it, or
+        // null. Any website can send a link, so nothing is picked by pressing Enter: it takes a click.
+        public static Profile PickForLink(Window owner, string link, List<Profile> profiles, HashSet<string> running)
+        {
+            var w = new ThemedWindow(owner, "Open a Claude link", 480);
+            Profile picked = null;
+            var open = profiles.FindAll(p => Profiles.IsRunning(running, p));
+            var list = new StackPanel { Spacing = 8 };
+            foreach (var each in profiles)
+            {
+                var p = each;
+                bool on = open.Contains(p), likely = on && open.Count == 1;
+                var name = Ui.Line(p.name, 15, likely ? "AccentText" : "Text", FontWeights.SemiBold);
+                var state = Ui.Text(on ? "Running" : "Closed: opens it first", 12.5, likely ? "AccentText" : "Muted", FontWeights.Normal);
+                var b = new Button
+                {
+                    Theme = Ui.Theme(likely ? "BtnPrimary" : "Btn"), Content = Ui.Stack(1, name, state), Height = double.NaN, Padding = new Thickness(16, 9),
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left
+                };
+                Avalonia.Automation.AutomationProperties.SetName(b, "Open in " + p.name);
+                b.Click += delegate { picked = p; w.Close(); };
+                list.Children.Add(b);
+            }
+            // Without what follows the ?, which can hold a sign-in code.
+            var where = Ui.Line(link.Split('?', '#')[0], 12, "Muted");
+            where.FontFamily = Ui.Mono;
+            var content = Ui.Stack(12,
+                Ui.Text("Which Claude gets this link?", 18, "Text", FontWeights.SemiBold),
+                Ui.Text("If you're signing in, pick the profile you started from. If you didn't click a Claude link just now, cancel.", 13.5, "Sub"),
+                where,
+                new ScrollViewer { Content = list, MaxHeight = 380, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+            w.Layout(content, Ui.Btn("Cancel", delegate { w.Close(); }));
+            w.Opened += delegate { w.Activate(); };
+            w.ShowModal();
+            return picked;
         }
 
         // Add a profile, or customize one: its name and its dandelion (color, waviness,

@@ -40,11 +40,14 @@ namespace DandyPicker
         [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int MessageBoxW(IntPtr owner, string text, string title, uint type);
 
         [STAThread]
         static void Main(string[] args)
         {
             DemoUsage = Array.IndexOf(args, "--demo-usage") >= 0;
+            string link = Links.FromArgs(args);                  // Windows started us to open a claude:// link
+            if (link == null && Links.IsLinkStart(args)) return;   // ...but not one that's safe to pass on
             bool first;
             using (var mutex = new Mutex(true, "DandyPicker.SingleInstance", out first))
             {
@@ -53,6 +56,8 @@ namespace DandyPicker
                     // Already open: bring that window forward instead of opening a second one.
                     IntPtr h = FindWindow(null, Title);
                     if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
+                    if (link != null && !Links.SendToOpen(link))
+                        MessageBoxW(IntPtr.Zero, "The DandyPicker that's open didn't take the claude:// link. Close it, then click the link again.", Title, 0x30);
                     return;
                 }
 
@@ -68,9 +73,10 @@ namespace DandyPicker
                 };
                 try
                 {
-                    var w = new MainWindow();
+                    var w = new MainWindow(link);
                     var done = new CancellationTokenSource();
                     w.Closed += delegate { done.Cancel(); };
+                    Links.Listen(l => Dispatcher.UIThread.Post(() => w.LinkArrived(l)), done.Token);
                     w.Show();
                     Dispatcher.UIThread.MainLoop(done.Token);
                 }
