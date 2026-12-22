@@ -137,8 +137,9 @@ copy of every sidebar record and a hard link to every transcript (a second name
 for the same file: no extra space while the original is there) in
 `~\.claude\session-share\keep`. When a chat's record goes and Claude's
 `deleted_` marker appears, it's listed for 30 days (or 7 to 90, or off), with
-**Restore**, **Read** and **Delete now**. Restoring puts the record and
-transcript back and removes the marker. A chat made and deleted while
+**Restore**, **Read** and **Delete now**; **Read** opens the chat's page, which
+has **Restore** too. Restoring puts the record and transcript back and removes
+Claude's delete markers (backed up first). A chat made and deleted while
 DandyPicker wasn't running can't be kept, and a deleted chat's transcript keeps
 using disk space until it's let go.
 
