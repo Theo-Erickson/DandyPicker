@@ -130,6 +130,9 @@ namespace DandyPicker
             var outer = new DockPanel();
             DockPanel.SetDock(tabBar, Dock.Top);
             outer.Children.Add(tabBar);
+            var about = AboutLine();
+            DockPanel.SetDock(about, Dock.Bottom);
+            outer.Children.Add(about);
             outer.Children.Add(body);
             Content = outer;
             SelectTab(profilesTab);
@@ -175,6 +178,55 @@ namespace DandyPicker
             Avalonia.Automation.AutomationProperties.SetName(b, text);
             b.Click += delegate { onClick(); };
             return b;
+        }
+
+        // "Windows 11 25H2". Windows 11 still calls itself 10.0, so the build number tells them apart;
+        // the 25H2 part is only in the registry.
+        static string OsName()
+        {
+            var v = Environment.OSVersion.Version;
+            string release = null;
+            try { release = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion", null) as string; } catch { }
+            return "Windows " + (v.Major == 10 && v.Build >= 22000 ? "11" : v.Major.ToString()) + (string.IsNullOrEmpty(release) ? "" : " " + release);
+        }
+
+        // Bottom right, on every tab: the Windows it's running on, what DandyPicker is built on, its version and the commit it was
+        // built from (which is the one it last updated to). Clicking copies the details.
+        Control AboutLine()
+        {
+            string commit = Updater.BuiltCommit;
+            var av = typeof(Application).Assembly.GetName().Version;
+            string platform = OsName() + "  ·  Avalonia " + av.Major + "." + av.Minor + " on .NET " + Environment.Version.Major;
+            var text = Ui.Text(platform + "  ·  v" + Updater.Version + (commit != null ? "  ·  " : ""), 12, "Muted");
+            var row = Ui.Row(0, Ui.Icon("layers", 14, "Muted"), text);
+            text.Margin = new Thickness(7, 0, 0, 0);
+            if (commit != null)
+            {
+                var hash = Ui.Text(commit.Substring(0, 7), 12, "Muted");
+                hash.FontFamily = Ui.Mono;
+                hash.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(hash);
+            }
+            string details = "DandyPicker " + Updater.Version + "\nCommit " + (commit ?? "unknown") + "\nAvalonia " + av.ToString(3) + ", .NET " + Environment.Version + ", " + OsName() + " (" + Environment.OSVersion.Version + ")";
+            var b = new Button { Theme = Ui.Theme("Bare"), Content = row, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16, 4, 16, 6) };
+            b.Tip(details + "\nClick to copy");
+            Avalonia.Automation.AutomationProperties.SetName(b, details);
+            b.Click += async delegate
+            {
+                try { await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(Clipboard, details); } catch { return; }
+                string was = text.Text;
+                if (was == "Copied  ·  ") return;
+                text.Text = "Copied  ·  ";
+                DispatcherTimer.RunOnce(() => text.Text = was, TimeSpan.FromSeconds(1.5));
+            };
+            return b;
+        }
+
+        // The projects collapsed in the Sessions list.
+        public IEnumerable<string> CollapsedProjects
+        {
+            get { return settings.collapsed ?? new List<string>(); }
+            set { settings.collapsed = value.OrderBy(x => x).ToList(); try { settings.Save(); } catch { } }
         }
 
         void SelectTab(Button tab)

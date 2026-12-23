@@ -110,7 +110,9 @@ To see the rings with made-up numbers, without reading any sign-in, start
 The **Sessions** tab (or **Its sessions...** in a profile's ⋯ menu) lists
 every Claude Code chat on this PC, from every profile: where it came from, a
 summary, what it changed, and the whole conversation. Picking a profile narrows
-the project list to that profile's projects. **Refresh** (or F5) checks again
+the project list to that profile's projects. Click a project's name in the list
+to collapse or expand its chats (**Collapse all** does every one); it's
+remembered, and a search always shows its matches. **Refresh** (or F5) checks again
 which profiles and chats are open and re-reads the chats; clicking an open
 profile's pill closes it.
 
@@ -121,7 +123,25 @@ shows in both sidebars, where either account can read it and carry on.
 **Linked folders** do that for a whole project: link a folder to two or more
 profiles, and **Sync** puts every chat from it in all of their sidebars, brings
 copies up to the most recently used one, keeps the nesting, and fills in
-same-named groups. Linked folders only sync when you click.
+same-named groups. Linked folders only sync when you click. Type or paste the
+folder's path (or a project's name), pick it from the matches, or browse.
+
+**Direction** makes a linked folder, or one chat, sync one way: only the profile
+you choose sends its chats and changes, and its sidebar is never written to.
+Chats that are only in the other profiles stay there, and a copy used more
+recently than the source's is left alone. A chat's own direction beats its
+folder's. This is about sidebar entries: messages are in the one transcript
+every profile reads, so they show up everywhere either way.
+
+Only Claude Code chats can be shared. Regular claude.ai chats aren't kept on the
+PC; they belong to the account they were made in. **claude.ai chats** can carry
+one over by hand instead: in that account, use **Export data** under Settings >
+Privacy, download the .zip Claude emails you, and choose it there. DandyPicker
+lists and searches its chats, and **Make note** writes one out as a note to paste
+into a new chat on another account. That's a one-time copy: nothing stays in
+sync, uploaded files aren't in the export, and a very long chat keeps only its
+start and most recent messages. The export is read where it is and never
+uploaded; **+ AI summary** sends that one chat to Claude through `claude -p`.
 
 **Out of sync** lists every chat in two or more sidebars whose copies have
 drifted apart, and which profile is behind; the bell on the Profiles tab says so
@@ -257,6 +277,9 @@ restart. Output goes to `dandypicker-update.log`.
 
 To make a release, raise `<Version>` in `src/DandyPicker.csproj`, commit, and
 push a matching tag (`v2.1.0`); the Build workflow publishes it with the .exe.
+
+The bottom right corner shows your Windows version, what DandyPicker is built on,
+its version and the commit it was built from. Click it to copy the details.
 
 ## Development
 

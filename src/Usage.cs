@@ -22,6 +22,8 @@ namespace DandyPicker
 
         public bool handleLinks { get; set; }   // DandyPicker is registered to open claude:// links (Links.cs)
 
+        public System.Collections.Generic.List<string> collapsed { get; set; }   // project folders collapsed in the Sessions list
+
         static readonly string File_ = Path.Combine(AppContext.BaseDirectory, "settings.json");
 
         public static Settings Load()

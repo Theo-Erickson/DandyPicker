@@ -77,12 +77,20 @@ namespace DandyPicker
     {
         public string AppSessionId, Title, From;
         public List<string> Behind = new List<string>(), Waiting = new List<string>();   // Waiting: behind, but open
-        public bool Auto;
+        public bool Auto, OneWay;   // OneWay: only From's changes go out
+    }
+
+    // Which way a chat syncs: from Source only, or (null) whichever copy was used last.
+    public class SyncRule
+    {
+        public string Source, Folder;   // Folder: the linked folder that says so, or null when it's the chat's own setting
+        public string Own;              // the chat's own setting: a profile, "*" for both ways, or null to follow its folder
     }
 
     public class LinkInfo
     {
         public string Folder, Created, LastSync;
+        public string From;   // one way: only this profile's chats and changes go out; null: both ways
         public List<string> Profiles = new List<string>();
     }
 
@@ -107,13 +115,14 @@ namespace DandyPicker
     {
         static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         public static readonly string ProjectsDir = Environment.GetEnvironmentVariable("DANDYPICKER_PROJECTS_DIR") ?? Path.Combine(Home, ".claude", "projects");
-        public static readonly string HandoffsDir = Path.Combine(Home, ".claude", "handoffs");
+        public static readonly string HandoffsDir = Environment.GetEnvironmentVariable("DANDYPICKER_HANDOFFS_DIR") ?? Path.Combine(Home, ".claude", "handoffs");
         // DANDYPICKER_SHARE_DIR and DANDYPICKER_PROJECTS_DIR point tests at throwaway folders instead.
         public static readonly string ShareDir = Environment.GetEnvironmentVariable("DANDYPICKER_SHARE_DIR") ?? Path.Combine(Home, ".claude", "session-share");
         static string Registry { get { return Path.Combine(ShareDir, "registry.json"); } }
         static string LinksFile { get { return Path.Combine(ShareDir, "links.json"); } }
         static string Backups { get { return Path.Combine(ShareDir, "backups"); } }
         static string CacheFile { get { return Path.Combine(ShareDir, "app-index.json"); } }
+        static string DirectionFile { get { return Path.Combine(ShareDir, "sync-direction.json"); } }
         static string AutoFile { get { return Path.Combine(ShareDir, "auto-sync.json"); } }
         static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -750,9 +759,9 @@ namespace DandyPicker
         }
 
         // A written summary from `claude -p`, using the Claude Code CLI's own sign-in.
-        static string AiSummary(string digest)
+        internal static string AiSummary(string digest, string what = "Claude Code session")
         {
-            const string instr = "Below is a digest of a Claude Code session. Write a handoff summary for a new session that " +
+            string instr = "Below is a digest of a " + what + ". Write a handoff summary for a new one that " +
                 "will continue this work: the goal, what was decided, what was built or changed, where it stopped, open " +
                 "questions, and the concrete next steps. Use short headed sections, under 400 words. Output only the summary.";
             Directory.CreateDirectory(HandoffsDir);
@@ -802,7 +811,7 @@ namespace DandyPicker
             };
         }
 
-        static string Slug(string s)
+        internal static string Slug(string s)
         {
             var slug = Regex.Replace((s ?? "").ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
             return slug.Length == 0 ? "session" : Cut(slug, 50, "");
@@ -864,7 +873,7 @@ namespace DandyPicker
             var target = Profile(toProfile);
             if (target.SessionsDir == null) throw new InvalidOperationException(toProfile + " has no signed-in account folder yet. Open it and sign in once first.");
             RequireClosed(toProfile);
-            var src = copies.OrderByDescending(c => c.LastActivityAt).First();
+            var src = SourceCopy(copies, RuleFor(appSessionId, copies).Source) ?? Newest(copies);
             var rec = Sanitize(ReadJson(src.File) as JsonObject ?? throw new InvalidOperationException("Couldn't read the session's record."));
             var parent = NestParent(appSessionId, toProfile, willExist);
             if (parent != null) rec["displayParentSessionId"] = parent;
@@ -884,7 +893,62 @@ namespace DandyPicker
             return parent;
         }
 
-        // Brings every copy of a shared session up to the most recently used one.
+        // ================================================================ one way or both ways
+        // Normally the copy used last wins, whichever profile it's in. A chat, or a linked folder, can
+        // instead go one way: only the source profile's copy is ever copied from, and it's never written
+        // to. A copy used more recently than the source's is left alone, so nothing newer is overwritten.
+        // This is about the sidebar records; the transcript is one file every profile reads.
+
+        static AppRecord Newest(IEnumerable<AppRecord> copies) { return copies.OrderByDescending(c => c.LastActivityAt).FirstOrDefault(); }
+
+        static AppRecord SourceCopy(List<AppRecord> copies, string source)
+        {
+            return Newest(source == null ? copies : copies.Where(c => c.Profile == source));
+        }
+
+        class Directions
+        {
+            public JsonObject Own = ReadJson(DirectionFile) as JsonObject ?? new JsonObject();
+            public List<LinkInfo> Links = Sessions.Links();
+        }
+
+        static SyncRule RuleFor(string appSessionId, List<AppRecord> copies, Directions d = null)
+        {
+            d = d ?? new Directions();
+            var rule = new SyncRule { Own = Str(d.Own[appSessionId], null) };
+            // The innermost linked folder the chat is in.
+            var link = d.Links.Where(l => copies.Any(c => l.Profiles.Contains(c.Profile) && InFolder(c.Cwd, l.Folder)))
+                .OrderByDescending(l => Norm(l.Folder).Length).FirstOrDefault();
+            if (link?.From != null) { rule.Source = link.From; rule.Folder = link.Folder; }
+            if (rule.Own == "*") { rule.Source = null; }
+            else if (rule.Own != null && copies.Any(c => c.Profile == rule.Own)) rule.Source = rule.Own;
+            else rule.Own = null;   // that profile no longer has the chat
+            return rule;
+        }
+
+        public static SyncRule Direction(string appSessionId) { return RuleFor(appSessionId, CopiesOf(appSessionId)); }
+
+        // own: a profile (only its changes go out), "*" (both ways), or null (as its linked folder says, else both ways).
+        public static void SetDirection(string appSessionId, string own)
+        {
+            lock (WriteGate)
+            {
+                var o = ReadJson(DirectionFile) as JsonObject ?? new JsonObject();
+                if (own == null) o.Remove(appSessionId); else o[appSessionId] = own;
+                WriteJson(DirectionFile, o, true);
+            }
+        }
+
+        // The copies that are behind 'src' and may be written from it.
+        static List<AppRecord> BehindOf(List<AppRecord> copies, AppRecord src, bool oneWay)
+        {
+            var rec = ReadJson(src.File) as JsonObject;
+            if (rec == null) return new List<AppRecord>();
+            return copies.Where(c => c != src && (!oneWay || c.Profile != src.Profile && c.LastActivityAt <= src.LastActivityAt)
+                && !InStep(ReadJson(c.File) as JsonObject, rec)).ToList();
+        }
+
+        // Brings every copy of a shared session up to the most recently used one (or, one way, to the source's).
         // Returns the profiles updated and those skipped because they're open.
         public static Tuple<List<string>, List<string>, string> Sync(string appSessionId)
         {
@@ -896,14 +960,15 @@ namespace DandyPicker
             var copies = CopiesOf(appSessionId);
             var updated = new List<string>(); var skipped = new List<string>();
             if (copies.Count < 2) return Tuple.Create(updated, skipped, (string)null);
-            var newest = copies.OrderByDescending(c => c.LastActivityAt).First();
+            string source = RuleFor(appSessionId, copies).Source;
+            var newest = SourceCopy(copies, source);
+            if (newest == null) return Tuple.Create(updated, skipped, source);   // the source doesn't have it
             var src = ReadJson(newest.File) as JsonObject ?? new JsonObject();
             var run = RunningState(true).Profiles;
-            foreach (var c in copies)
+            foreach (var c in BehindOf(copies, newest, source != null))
             {
-                if (c == newest) continue;
                 var cur = ReadJson(c.File) as JsonObject;
-                if (InStep(cur, src)) continue;
+                if (cur == null) continue;
                 if (run.Contains(c.Profile)) { skipped.Add(c.Profile); continue; }
                 Backup(c.File, c.Profile);
                 foreach (var k in SyncFields) if (src.ContainsKey(k)) cur[k] = src[k]?.DeepClone();
@@ -961,20 +1026,21 @@ namespace DandyPicker
             if (fresh) Invalidate();
             var run = RunningState(fresh).Profiles;
             var auto = AutoSyncIds();
+            var directions = new Directions();
             var found = new List<Tuple<long, SyncStatus>>();
             foreach (var kv in ByApp())
             {
                 var copies = kv.Value;
                 if (copies.Select(c => c.Profile).Distinct().Count() < 2 || copies.All(c => c.Archived)) continue;
-                var newest = copies.OrderByDescending(c => c.LastActivityAt).First();
-                var src = ReadJson(newest.File) as JsonObject;
-                if (src == null) continue;
-                var behind = copies.Where(c => c != newest && !InStep(ReadJson(c.File) as JsonObject, src)).Select(c => c.Profile).Distinct().OrderBy(x => x).ToList();
+                string source = RuleFor(kv.Key, copies, directions).Source;
+                var newest = SourceCopy(copies, source);
+                if (newest == null) continue;
+                var behind = BehindOf(copies, newest, source != null).Select(c => c.Profile).Distinct().OrderBy(x => x).ToList();
                 if (behind.Count == 0) continue;
                 found.Add(Tuple.Create(newest.LastActivityAt, new SyncStatus
                 {
                     AppSessionId = kv.Key, Title = string.IsNullOrEmpty(newest.Title) ? kv.Key : newest.Title, From = newest.Profile,
-                    Behind = behind, Waiting = behind.Where(run.Contains).ToList(), Auto = auto.Contains(kv.Key),
+                    Behind = behind, Waiting = behind.Where(run.Contains).ToList(), Auto = auto.Contains(kv.Key), OneWay = source != null,
                 }));
             }
             return found.OrderByDescending(t => t.Item1).Select(t => t.Item2).ToList();
@@ -1129,14 +1195,14 @@ namespace DandyPicker
         // ================================================================ linked folders
         // A link ties a project folder to two or more profiles. Syncing it (only when you click)
         // puts every chat from that folder in all the linked sidebars, brings shared copies up to the
-        // newest one, keeps the nesting and fills in groups. Open profiles are skipped, never written to.
+        // newest one (or, for a one-way link, puts only the source profile's chats in the others), keeps the nesting and fills in groups. Open profiles are skipped, never written to.
 
         public static List<LinkInfo> Links()
         {
             var arr = ReadJson(LinksFile) as JsonArray ?? new JsonArray();
             return arr.OfType<JsonObject>().Select(o => new LinkInfo
             {
-                Folder = Str(o["folder"]), Created = Str(o["created"]), LastSync = Str(o["lastSync"], null),
+                Folder = Str(o["folder"]), Created = Str(o["created"]), LastSync = Str(o["lastSync"], null), From = Str(o["from"], null),
                 Profiles = (o["profiles"] as JsonArray ?? new JsonArray()).Select(x => Str(x)).ToList(),
             }).ToList();
         }
@@ -1148,7 +1214,7 @@ namespace DandyPicker
                 arr.Add(new JsonObject
                 {
                     ["folder"] = l.Folder, ["profiles"] = new JsonArray(l.Profiles.Select(x => (JsonNode)x).ToArray()),
-                    ["created"] = l.Created, ["lastSync"] = l.LastSync,
+                    ["created"] = l.Created, ["lastSync"] = l.LastSync, ["from"] = l.From,
                 });
             WriteJson(LinksFile, arr, true);
         }
@@ -1165,21 +1231,54 @@ namespace DandyPicker
             return c == f || c.StartsWith(f + "\\");
         }
 
-        public static void AddLink(string folder, List<string> profiles)
+        // 'from': one way, only that profile's chats and changes go out. Null: both ways.
+        public static void AddLink(string folder, List<string> profiles, string from = null)
         {
             var names = new HashSet<string>(LoadProfiles().Select(p => p.Name));
             profiles = profiles.Where(names.Contains).Distinct().ToList();
             if (string.IsNullOrWhiteSpace(folder) || profiles.Count < 2) throw new InvalidOperationException("Pick a folder and at least two profiles to link.");
+            if (from != null && !profiles.Contains(from)) throw new InvalidOperationException("To sync one way from " + from + ", " + from + " has to be one of the linked profiles.");
             var links = Links();
             var l = links.FirstOrDefault(x => Norm(x.Folder) == Norm(folder));
-            if (l != null) l.Profiles = profiles;
-            else links.Add(new LinkInfo { Folder = Path.GetFullPath(folder), Profiles = profiles, Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm") });
+            if (l != null) { l.Profiles = profiles; l.From = from; }
+            else links.Add(new LinkInfo { Folder = Path.GetFullPath(folder).TrimEnd('\\'), Profiles = profiles, From = from, Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm") });
             SaveLinks(links);
         }
 
         public static void RemoveLink(string folder)
         {
             SaveLinks(Links().Where(x => Norm(x.Folder) != Norm(folder)).ToList());
+        }
+
+        public static void SetLinkFrom(string folder, string from)
+        {
+            var links = Links();
+            var l = links.FirstOrDefault(x => Norm(x.Folder) == Norm(folder));
+            if (l == null) throw new InvalidOperationException("That folder isn't linked.");
+            l.From = from;
+            SaveLinks(links);
+        }
+
+        // What was typed or pasted as a folder: a path (quotes, ~ and %VARIABLES% are fine) or the name
+        // of one of the 'known' project folders. Returns the full path; throws with what's wrong.
+        public static string ResolveFolder(string typed, List<string> known)
+        {
+            string s = (typed ?? "").Replace("\r", "").Replace("\n", "").Trim().Trim('"').Trim();
+            if (s.Length == 0) throw new InvalidOperationException("Type, paste or pick a project folder first.");
+            s = Environment.ExpandEnvironmentVariables(s);
+            if (s == "~" || s.StartsWith("~\\") || s.StartsWith("~/")) s = Home + s.Substring(1);
+            if (!Path.IsPathFullyQualified(s))
+            {
+                var named = known.Where(k => string.Equals(Path.GetFileName(k.TrimEnd('\\', '/')), s, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (named.Count == 1) return named[0];
+                throw new InvalidOperationException(named.Count > 1 ? "There are " + named.Count + " project folders called " + s + ". Pick one from the list or type its full path."
+                    : "No project folder is called " + s + ". Type its full path, like C:\\work\\my-project.");
+            }
+            try { s = Path.GetFullPath(s); } catch { throw new InvalidOperationException("That isn't a folder path."); }
+            if (s.Length > 3) s = s.TrimEnd('\\', '/');
+            // A folder that's gone (a deleted worktree) can still have chats.
+            if (!Directory.Exists(s) && !known.Any(k => InFolder(k, s))) throw new InvalidOperationException("There's no folder at " + s + ".");
+            return s;
         }
 
         static string TitleOf(string appId)
@@ -1200,6 +1299,8 @@ namespace DandyPicker
             var run = RunningState(true).Profiles;
             var profiles = LoadProfiles().ToDictionary(p => p.Name);
             var plan = new LinkPlan { Folder = link.Folder, Profiles = link.Profiles, Running = link.Profiles.Where(run.Contains).OrderBy(x => x).ToList() };
+            var directions = new Directions();
+            var sources = new Dictionary<string, string>();   // chats that go one way: app id -> source profile
             var inLink = new HashSet<string>();
             var willExist = new Dictionary<string, HashSet<string>>();
             foreach (var kv in app)
@@ -1207,8 +1308,11 @@ namespace DandyPicker
                 var mine = kv.Value.Where(c => link.Profiles.Contains(c.Profile)).ToList();
                 if (mine.Count == 0 || !mine.Any(c => InFolder(c.Cwd, link.Folder))) continue;
                 if (mine.All(c => c.Archived)) continue;   // archived everywhere: leave it alone
+                string source = RuleFor(kv.Key, kv.Value, directions).Source;
+                var newest = SourceCopy(mine, source);
+                if (newest == null || source != null && newest.Archived) continue;   // one way, and not in the source's sidebar: nothing to send
+                if (source != null) sources[kv.Key] = source;
                 inLink.Add(kv.Key);
-                var newest = mine.OrderByDescending(c => c.LastActivityAt).First();
                 string title = string.IsNullOrEmpty(newest.Title) ? kv.Key : newest.Title;
                 var have = new HashSet<string>(mine.Select(c => c.Profile));
                 foreach (var c in mine) Set(willExist, c.Profile).Add(kv.Key);
@@ -1225,8 +1329,7 @@ namespace DandyPicker
                 }
                 if (mine.Count > 1)
                 {
-                    var src = ReadJson(newest.File) as JsonObject ?? new JsonObject();
-                    var behind = mine.Where(c => c != newest && !SyncFields.All(k => JsonNode.DeepEquals((ReadJson(c.File) as JsonObject)?[k], src[k]))).ToList();
+                    var behind = BehindOf(mine, newest, source != null);
                     foreach (var c in behind)
                     {
                         var item = new PlanItem { AppSessionId = kv.Key, Title = title, Profile = c.Profile, From = newest.Profile };
@@ -1251,7 +1354,7 @@ namespace DandyPicker
                 foreach (var profNode in kv.Value?["added"] as JsonArray ?? new JsonArray())
                 {
                     string prof = Str(profNode);
-                    if (!link.Profiles.Contains(prof)) continue;
+                    if (!link.Profiles.Contains(prof) || Get1(sources, kv.Key) == prof || link.From != null && !inLink.Contains(kv.Key)) continue;
                     List<AppRecord> copies;
                     if (!app.TryGetValue(kv.Key, out copies) || !copies.Any(c => InFolder(c.Cwd, link.Folder))) continue;
                     var copy = copies.FirstOrDefault(c => c.Profile == prof);
@@ -1270,8 +1373,10 @@ namespace DandyPicker
             foreach (var id in inLink.OrderBy(x => x))
             {
                 var named = states.Where(s => s.Value.Member.ContainsKey(id)).ToDictionary(s => s.Key, s => s.Value.Member[id]);
+                string source = Get1(sources, id);
+                if (source != null && !named.ContainsKey(source)) continue;   // one way: only the source's groups go out
                 if (named.Count == 0) continue;
-                if (named.Values.Distinct().Count() > 1)
+                if (source == null && named.Values.Distinct().Count() > 1)
                 {
                     plan.Skipped.Add(new PlanItem
                     {
@@ -1280,7 +1385,7 @@ namespace DandyPicker
                     });
                     continue;
                 }
-                string name = named.Values.First();
+                string name = source != null ? named[source] : named.Values.First();
                 foreach (var st in states)
                 {
                     if (named.ContainsKey(st.Key) || !Get(willExist, st.Key).Contains(id)) continue;
@@ -1349,6 +1454,12 @@ namespace DandyPicker
             HashSet<string> s;
             if (!d.TryGetValue(k, out s)) d[k] = s = new HashSet<string>();
             return s;
+        }
+
+        static string Get1(Dictionary<string, string> d, string k)
+        {
+            string s;
+            return d.TryGetValue(k, out s) ? s : null;
         }
 
         static HashSet<string> Get(Dictionary<string, HashSet<string>> d, string k)

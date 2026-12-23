@@ -22,8 +22,12 @@ namespace DandyPicker
         List<SyncStatus> outOfSync = new List<SyncStatus>();
         List<DeletedChat> deleted = new List<DeletedChat>();
         string current;           // path of the session on the right, or null for one of the pages below
-        string page = "links";    // links, sync or deleted, when current is null
+        string page = "links";    // links, sync, deleted or web, when current is null
         string flash;             // a result to show once at the top of the Sidebars card
+        List<WebExport> exports;  // claude.ai data exports, read when their page is first opened
+        List<WebChat> webChats = new List<WebChat>();
+        WebChat webChat;          // the one shown, or null for their list
+        string webQuery = "";
         bool loaded, loading, started, fillingProjects;
 
         readonly TextBox search;
@@ -32,8 +36,10 @@ namespace DandyPicker
         readonly StackPanel list, profileBar, nav;
         readonly ScrollViewer right;
         readonly TextBlock count;
-        readonly Button refresh;
+        readonly Button refresh, foldAll;
         List<string> projects = new List<string>();
+        readonly HashSet<string> collapsed;                                                             // project folders, kept between starts
+        readonly HashSet<string> collapsedNow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // while searching, which starts with everything open
 
         Window Owner { get { return TopLevel.GetTopLevel(this) as Window; } }
         IClipboard Clipboard_ { get { return TopLevel.GetTopLevel(this)?.Clipboard; } }
@@ -41,6 +47,7 @@ namespace DandyPicker
         public SessionsView(MainWindow host)
         {
             this.host = host;
+            collapsed = new HashSet<string>(host.CollapsedProjects, StringComparer.OrdinalIgnoreCase);
 
             // ----- left: profiles, pages, filters, the list -----
             var caption = Ui.Text("EVERY CLAUDE CODE CHAT ON THIS PC", 11.5, "Muted");
@@ -60,7 +67,7 @@ namespace DandyPicker
             nav = Ui.Stack(0);
 
             search = new TextBox { PlaceholderText = "Search titles, first prompts, folders..." };
-            search.TextChanged += delegate { RenderList(); };
+            search.TextChanged += delegate { collapsedNow.Clear(); RenderList(); };
             project = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "All projects" };
             profile = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "All profiles" };
             project.SelectionChanged += delegate { if (!fillingProjects) RenderList(); };
@@ -73,8 +80,16 @@ namespace DandyPicker
             Grid.SetColumn(project, 2);
             combos.Children.Add(profile); combos.Children.Add(project);   // the account first: it narrows the projects
             count = Ui.Text("", 12, "Faint");
+            count.VerticalAlignment = VerticalAlignment.Center;
+            foldAll = Ui.Btn("Collapse all", null, "BtnLink");
+            foldAll.FontSize = 12; foldAll.Height = 22; foldAll.Padding = new Thickness(4, 0);
+            foldAll.Click += delegate { FoldAll(); };
+            var countRow = new DockPanel();
+            DockPanel.SetDock(foldAll, Dock.Right);
+            countRow.Children.Add(foldAll);
+            countRow.Children.Add(count);
 
-            var filters = Ui.Stack(10, head, profileScroll, nav, search, combos, Ui.Row(16, archived, onlyShared), count);
+            var filters = Ui.Stack(10, head, profileScroll, nav, search, combos, Ui.Row(16, archived, onlyShared), countRow);
             filters.Margin = new Thickness(20, 18, 20, 12);
 
             list = new StackPanel { Margin = new Thickness(10, 0, 10, 16) };
@@ -155,7 +170,7 @@ namespace DandyPicker
             if (pendingProfile != null) { FilterProfile(pendingProfile); pendingProfile = null; }
             RenderNav();
             RenderList();
-            if (current == null) ShowPage(page);   // these pages need the sessions
+            if (current == null) RedrawPage();   // these pages need the sessions
         }
 
         // 'full' re-reads every session too; otherwise only what's open and the sync state.
@@ -183,7 +198,7 @@ namespace DandyPicker
             RenderNav();
             RenderList();
             if (current != null) ShowSession(current);
-            else ShowPage(page);
+            else RedrawPage();
         }
 
         void RenderProfiles()
@@ -216,6 +231,7 @@ namespace DandyPicker
             int behind = outOfSync.Count;
             nav.Children.Add(NavRow("sync", "Out of sync", behind > 0 ? behind.ToString() : null, "sync"));
             nav.Children.Add(NavRow("trash", "Recently deleted", deleted.Count > 0 ? deleted.Count.ToString() : null, "deleted"));
+            nav.Children.Add(NavRow("chats", "claude.ai chats", null, "web"));
         }
 
         Control NavRow(string icon, string text, string badge, string target)
@@ -230,8 +246,16 @@ namespace DandyPicker
             dock.Children.Add(Ui.Row(10, Ui.Icon(icon, 16, "Muted"), Ui.Text(text, 13.5, "Text")));
             var b = new Button { Theme = Ui.Theme("Row"), Content = dock };
             if (current == null && page == target) b.SetResourceReference(Button.BackgroundProperty, "SelRow");
-            b.Click += delegate { ShowPage(target); };
+            b.Click += delegate { webChat = null; ShowPage(target); };
             return b;
+        }
+
+        // Draws the page again after a refresh. The claude.ai chats don't depend on what's refreshed,
+        // so they're left alone (with what's been typed there, and a note just made).
+        void RedrawPage()
+        {
+            if (page == "web" && right.Content is StackPanel p && p.Tag as string == "web") return;
+            ShowPage(page);
         }
 
         void ShowPage(string which)
@@ -239,6 +263,7 @@ namespace DandyPicker
             page = which;
             if (which == "sync") ShowSync();
             else if (which == "deleted") ShowDeleted();
+            else if (which == "web") ShowWeb();
             else ShowLinks();
         }
 
@@ -303,19 +328,61 @@ namespace DandyPicker
 
             list.Children.Clear();
             count.Text = rows.Count == all.Count ? all.Count + " sessions" : rows.Count + " of " + all.Count + " sessions";
+            foldAll.IsVisible = rows.Count > 0;
+            shownProjects = rows.Select(ProjectOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foldAll.Content = shownProjects.All(Folded.Contains) ? "Expand all" : "Collapse all";
             if (rows.Count == 0) { list.Children.Add(Pad(Ui.Text("No sessions match.", 13, "Muted"))); return; }
-            const int max = 300;   // more than this is a search away
+            const int max = 300;   // more than this is a search away (collapsed projects don't count)
+            int left = max, cut = 0;
             var behind = new HashSet<string>(outOfSync.Select(o => o.AppSessionId));
-            foreach (var g in rows.Take(max).GroupBy(ProjectOf, StringComparer.OrdinalIgnoreCase))
+            foreach (var g in rows.GroupBy(ProjectOf, StringComparer.OrdinalIgnoreCase))
             {
-                var head = Ui.SectionTitle(FolderName(g.Key) + " · " + g.Count());
-                head.Margin = new Thickness(10, 14, 10, 4);
-                head.Tip(g.Key);
-                list.Children.Add(head);
-                foreach (var s in g) list.Children.Add(ListRow(s, s.AppId != null && behind.Contains(s.AppId)));
+                bool folded = Folded.Contains(g.Key);
+                int n = g.Count();
+                list.Children.Add(ProjectHead(g.Key, n, folded));
+                if (folded) continue;
+                foreach (var s in g.Take(left)) list.Children.Add(ListRow(s, s.AppId != null && behind.Contains(s.AppId)));
+                cut += Math.Max(0, n - left);
+                left = Math.Max(0, left - n);
             }
-            if (rows.Count > max) list.Children.Add(Pad(Ui.Text((rows.Count - max) + " more. Search or pick a project to narrow the list.", 12.5, "Faint")));
+            if (cut > 0) list.Children.Add(Pad(Ui.Text(cut + " more. Search or pick a project to narrow the list.", 12.5, "Faint")));
         }
+
+        // The projects collapsed right now. A search opens them all, so no match stays hidden.
+        HashSet<string> Folded { get { return string.IsNullOrWhiteSpace(search.Text) ? collapsed : collapsedNow; } }
+        List<string> shownProjects = new List<string>();
+
+        // A project's name over its chats; clicking it collapses or expands them.
+        Control ProjectHead(string folder, int n, bool folded)
+        {
+            var name = Ui.SectionTitle(FolderName(folder) + " · " + n);
+            var row = new DockPanel();
+            var arrow = Ui.Icon(folded ? "right" : "down", 13, "Muted", 2.2);
+            arrow.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(arrow, Dock.Left);
+            row.Children.Add(arrow);
+            row.Children.Add(name);
+            var b = new Button { Theme = Ui.Theme("Row"), Content = row, Margin = new Thickness(0, 10, 0, 0) };
+            b.Tip(folder + "\nClick to " + (folded ? "show" : "hide") + " its chats");
+            Avalonia.Automation.AutomationProperties.SetName(b, FolderName(folder) + ", " + n + " chats, " + (folded ? "collapsed" : "expanded"));
+            b.Click += delegate
+            {
+                if (!Folded.Remove(folder)) Folded.Add(folder);
+                SaveFolded();
+                RenderList();
+            };
+            return b;
+        }
+
+        void FoldAll()
+        {
+            bool open = shownProjects.All(Folded.Contains);
+            foreach (var p in shownProjects) { if (open) Folded.Remove(p); else Folded.Add(p); }
+            SaveFolded();
+            RenderList();
+        }
+
+        void SaveFolded() { if (Folded == collapsed) host.CollapsedProjects = collapsed; }
 
         static Control Pad(Control c) { c.Margin = new Thickness(10, 10, 10, 0); return c; }
 
@@ -560,10 +627,38 @@ namespace DandyPicker
                     }, path);
                 });
                 body.Add(Ui.Row(10, sync, Ui.Text(status == null ? "In step. Sync brings the other sidebars up to date after you've used it in one account." :
-                    "Out of sync: " + string.Join(", ", status.Behind) + (status.Behind.Count > 1 ? " are" : " is") + " behind " + status.From + ".", 12.5, status == null ? "Muted" : "WarnText")));
+                    "Out of sync: " + string.Join(", ", status.Behind) + (status.Behind.Count > 1 ? " are" : " is") + " behind " + status.From + (status.OneWay ? " (one way)." : "."), 12.5, status == null ? "Muted" : "WarnText")));
+                body.Add(DirectionRow(d, path));
                 body.Add(AutoBox(d.AppSessionId, () => ShowSession(path)));
             }
             return Card("Sidebars", body.ToArray());
+        }
+
+        // Which way one chat syncs: its linked folder's way (if that's one way), both ways, or from one profile.
+        Control DirectionRow(SessionDetail d, string path)
+        {
+            var rule = Sessions.Direction(d.AppSessionId);
+            var names = profiles.Select(p => p.Name).Where(n => d.Records.Any(r => r.Profile == n)).ToList();
+            var values = new List<string>(); var labels = new List<string>();
+            if (rule.Folder != null)
+            {
+                var link = Sessions.Links().FirstOrDefault(l => l.Folder == rule.Folder);
+                values.Add(null); labels.Add("As linked folder " + FolderName(rule.Folder) + (link != null ? " (from " + link.From + ")" : ""));
+            }
+            values.Add(rule.Folder != null ? "*" : null); labels.Add("Both ways: the copy used last wins");
+            foreach (var n in names) { values.Add(n); labels.Add(OneWayText(n, names)); }
+            var box = new ComboBox { MinWidth = 260, ItemsSource = labels, SelectedIndex = Math.Max(0, values.IndexOf(rule.Own)) };
+            Avalonia.Automation.AutomationProperties.SetName(box, "Sync direction");
+            box.SelectionChanged += delegate
+            {
+                if (box.SelectedIndex < 0) return;
+                string want = values[box.SelectedIndex];
+                Act(() => Sessions.SetDirection(d.AppSessionId, want), want != null && want != "*" ? "Only " + want + "'s changes go out now." : "Direction changed.", path);
+            };
+            var row = Ui.Stack(4, Labeled("Direction", box));
+            if (rule.Source != null)
+                row.Children.Add(Ui.Text("Sync never changes " + rule.Source + "'s sidebar entry, and leaves a copy used more recently than " + rule.Source + "'s alone. Messages aren't held back: every profile reads the same transcript.", 12.5, "Muted"));
+            return row;
         }
 
         // "Keep in sync automatically" for one chat.
@@ -679,6 +774,7 @@ namespace DandyPicker
                 }
                 if (chat.Children.Count == 0) chat.Children.Add(Ui.Text("No messages.", 13, "Muted"));
             };
+            if (d.Meta == null) tools.Content = "Show files and tool calls";   // a claude.ai chat
             tools.IsCheckedChanged += delegate { draw(); };
             draw();
             var head = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -756,7 +852,7 @@ namespace DandyPicker
             else title = Ui.Text(s.Title, 15, "Text", FontWeights.SemiBold);
 
             var closed = s.Behind.Except(s.Waiting).ToList();
-            string where = "Newest in " + s.From + " · behind in " + string.Join(", ", s.Behind) + (info != null && info.Cwd.Length > 0 ? " · " + FolderName(info.Cwd) : "");
+            string where = (s.OneWay ? "One way from " : "Newest in ") + s.From + " · behind in " + string.Join(", ", s.Behind) + (info != null && info.Cwd.Length > 0 ? " · " + FolderName(info.Cwd) : "");
             var lines = Ui.Stack(3, title, Ui.Text(where, 12.5, "Muted"));
             if (s.Waiting.Count > 0)
             {
@@ -882,13 +978,161 @@ namespace DandyPicker
             return dock;
         }
 
+        // ---------- regular claude.ai chats, from a data export ----------
+
+        void ShowWeb()
+        {
+            if (webChat != null) { ShowWebChat(webChat); return; }
+            var p = Page(
+                Ui.Text("claude.ai chats", 24, "Text", FontWeights.SemiBold),
+                Ui.Text("Regular chats live on claude.ai under the account that made them, not on this PC, so they can't be synced like Claude Code chats. You can carry one over instead: DandyPicker reads the account's data export and writes the conversation as a note to paste into a new chat on another account. It's a one-time copy, and the original isn't touched.", 13.5, "Muted"));
+            var msg = Ui.Text("", 13, "ErrText"); msg.IsVisible = false;
+            Button add = null;
+            add = Ui.IconBtn("folder", "Choose export...", async delegate
+            {
+                var top = TopLevel.GetTopLevel(this);
+                if (top == null) return;
+                var got = await top.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+                {
+                    Title = "claude.ai data export",
+                    FileTypeFilter = new[] { new Avalonia.Platform.Storage.FilePickerFileType("claude.ai export (.zip or conversations.json)") { Patterns = new[] { "*.zip", "*.json" } } },
+                });
+                string file = got.Count > 0 ? Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(got[0]) : null;
+                if (file == null) return;
+                add.IsEnabled = false; msg.IsVisible = false;
+                try
+                {
+                    var e = await Task.Run(() => WebChats.Add(file));
+                    exports = (exports ?? new List<WebExport>()).Where(x => !string.Equals(x.Path, file, StringComparison.OrdinalIgnoreCase)).Concat(new[] { e }).ToList();
+                    webChats = WebChats.Chats(exports);
+                    if (current == null && page == "web" && webChat == null) ShowWeb();
+                }
+                catch (Exception e) { msg.Text = "Couldn't read it: " + e.Message; msg.IsVisible = true; }
+                add.IsEnabled = true;
+            }, "BtnPrimary");
+            add.HorizontalAlignment = HorizontalAlignment.Left;
+            p.Children.Add(Card("Add an export",
+                Ui.Text("1.  In the account the chat is in, open Settings > Privacy on claude.ai or in Claude's own app and click Export data.\n2.  Claude emails a download link. It expires after about a day, so download the .zip soon.\n3.  Choose the .zip here (or its conversations.json, if it's unzipped).", 13, "Sub"),
+                add, msg,
+                Ui.Text("It holds all of that account's chats. DandyPicker reads it where it is and only remembers where that is; nothing is uploaded.", 12.5, "Muted")));
+
+            if (exports == null)
+            {
+                p.Children.Add(Ui.Text("Reading your exports...", 13, "Muted"));
+                SetPage(p, false);
+                LoadWeb();
+                return;
+            }
+            if (exports.Count > 0)
+            {
+                var rows = new List<Control>();
+                foreach (var e in exports)
+                {
+                    if (rows.Count > 0) rows.Add(Separator());
+                    string file = e.Path;
+                    var forget = Ui.Btn("Remove", delegate
+                    {
+                        WebChats.Remove(file);
+                        exports = exports.Where(x => x.Path != file).ToList();
+                        webChats = WebChats.Chats(exports);
+                        ShowWeb();
+                    });
+                    forget.Tip("Takes it off this list. The file itself stays.");
+                    forget.VerticalAlignment = VerticalAlignment.Top;
+                    var dock = new DockPanel();
+                    DockPanel.SetDock(forget, Dock.Right);
+                    dock.Children.Add(forget);
+                    dock.Children.Add(Ui.Stack(2, Ui.Text(System.IO.Path.GetFileName(file), 14, "Text", FontWeights.SemiBold), Ui.Text(file, 12, "Faint"),
+                        e.Error != null ? Ui.Text(e.Error, 12.5, "ErrText") : Ui.Text(e.Chats.Count + (e.Chats.Count == 1 ? " chat" : " chats") + " · " + string.Join(", ", e.Chats.Select(WebChats.AccountOf).Distinct()), 12.5, "Muted")));
+                    rows.Add(dock);
+                }
+                p.Children.Add(Card("Exports", rows.ToArray()));
+            }
+            if (webChats.Count > 0)
+            {
+                var hits = Ui.Stack(0);
+                var found = Ui.Text("", 12, "Faint");
+                var box = new TextBox { Text = webQuery, PlaceholderText = "Search titles and messages..." };
+                Action draw = () =>
+                {
+                    string q = webQuery.Trim().ToLowerInvariant();
+                    var m = webChats.Where(c => q.Length == 0 || c.Search.Contains(q)).ToList();
+                    found.Text = (m.Count == webChats.Count ? "" : m.Count + " of ") + webChats.Count + (webChats.Count == 1 ? " chat" : " chats") + (m.Count > 100 ? ", the newest 100 shown. Search to narrow the list." : "");
+                    hits.Children.Clear();
+                    foreach (var c in m.Take(100))
+                    {
+                        var chat = c;
+                        var body = Ui.Stack(3, Ui.Text(c.Title, 14, "Text", FontWeights.SemiBold),
+                            Ui.Text(c.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " · " + WebChats.AccountOf(c) + " · " + (c.Prompts + c.Replies) + " messages", 12, "Muted"));
+                        body.Margin = new Thickness(0, 7);
+                        var b = new Button { Theme = Ui.Theme("Row"), Content = body };
+                        b.Click += delegate { webChat = chat; ShowWeb(); };
+                        hits.Children.Add(b);
+                    }
+                };
+                box.TextChanged += delegate { webQuery = box.Text ?? ""; draw(); };
+                draw();
+                p.Children.Add(Card("Chats", box, found, hits));
+            }
+            SetPage(p, false);
+        }
+
+        async void LoadWeb()
+        {
+            var got = await Task.Run(() => { try { return WebChats.LoadAll(); } catch { return new List<WebExport>(); } });
+            if (exports == null) { exports = got; webChats = WebChats.Chats(got); }
+            if (current == null && page == "web" && webChat == null) ShowWeb();
+        }
+
+        void ShowWebChat(WebChat c)
+        {
+            var back = Ui.Btn("‹  All claude.ai chats", delegate { webChat = null; ShowWeb(); }, "BtnLink");
+            back.HorizontalAlignment = HorizontalAlignment.Left; back.Padding = new Thickness(0);
+            SetPage(Page(back,
+                Ui.Text(c.Title, 24, "Text", FontWeights.SemiBold),
+                Card("Origin", Facts("Account / profile", WebChats.AccountOf(c), "Active", c.Created.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "  →  " + c.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                    "Messages", c.Prompts + " from you, " + c.Replies + " from Claude" + (c.LeftOut > 0 ? " (" + c.LeftOut + " older version" + (c.LeftOut > 1 ? "s" : "") + ", edited or retried, left out)" : ""))),
+                WebCarryCard(c),
+                Conversation(new SessionDetail { Items = c.Items })), false);
+        }
+
+        Control WebCarryCard(WebChat c)
+        {
+            var result = Ui.Stack(8);
+            Button plain = null, ai = null;
+            Func<bool, Task> go = async withAi =>
+            {
+                plain.IsEnabled = ai.IsEnabled = false;
+                result.Children.Clear();
+                result.Children.Add(Ui.Text(withAi ? "Writing the note and asking Claude for a summary (can take a minute)..." : "Writing the note...", 13, "Muted"));
+                Handoff h = null; string err = null;
+                try { h = await Task.Run(() => WebChats.MakeNote(c, withAi)); } catch (Exception e) { err = e.Message; }
+                plain.IsEnabled = ai.IsEnabled = true;
+                result.Children.Clear();
+                if (err != null) { result.Children.Add(Ui.Banner("Err", Ui.Text("Couldn't make the note: " + err, 13, "ErrText"))); return; }
+                var saved = new SelectableTextBlock { Text = "Note saved: " + h.File, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+                saved.SetResourceReference(SelectableTextBlock.ForegroundProperty, "OkText");
+                var copied = Ui.Text("", 13, "OkText"); copied.VerticalAlignment = VerticalAlignment.Center;
+                var copy = Ui.Btn("Copy note", async delegate { try { await Clipboard_.SetTextAsync(h.Prompt); copied.Text = "Copied."; } catch { copied.Text = "Couldn't copy."; } }, "BtnPrimary");
+                result.Children.Add(saved);
+                result.Children.Add(Ui.Row(8, copy, Ui.Btn("Show note file", delegate { Reveal(h.File); }), copied));
+                result.Children.Add(Ui.Text("1.  In DandyPicker, open the profile you're moving to and start a new chat.\n2.  Paste the note and send it, or drag the note file in if it's long.\n3.  Attach any files or images you uploaded to the old chat again: exports don't include them.", 13, "Sub"));
+            };
+            plain = Ui.Btn("Make note", async delegate { await go(false); }, "BtnPrimary");
+            ai = Ui.Btn("Make note + AI summary", async delegate { await go(true); });
+            ai.Tip("Sends the conversation to Claude with `claude -p`, using your Claude Code CLI sign-in (uses a little of its plan).");
+            return Card("Carry over to another account",
+                Ui.Text("Writes the conversation as a note to " + Sessions.HandoffsDir + ", ready to paste into a new chat. A very long one keeps the start and the most recent messages.", 13, "Muted"),
+                Ui.Row(8, plain, ai), result);
+        }
+
         // ---------- linked folders ----------
 
         void ShowLinks()
         {
             var p = Page(
                 Ui.Text("Linked folders", 24, "Text", FontWeights.SemiBold),
-                Ui.Text("Link a project folder to two or more profiles. When you click Sync, every chat from that folder shows up in all the linked sidebars, copies that have fallen behind catch up with the most recently used one, nesting comes along and same-named groups are filled in. Nothing happens on its own: it only syncs when you click.", 13.5, "Muted"));
+                Ui.Text("Link a project folder to two or more profiles. When you click Sync, every chat from that folder shows up in all the linked sidebars, copies that have fallen behind catch up with the most recently used one, nesting comes along and same-named groups are filled in. A one-way link only sends one profile's chats and changes to the others. Nothing happens on its own: it only syncs when you click.", 13.5, "Muted"));
             var links = Sessions.Links();
             var yours = new List<Control>();
             if (links.Count == 0) yours.Add(Ui.Text("No folders linked yet. Add one below.", 13, "Muted"));
@@ -903,6 +1147,7 @@ namespace DandyPicker
                 "•  Profiles that are open are skipped, never written to. Close a profile first (click its pill above, or its ⋯ menu), then sync.\n" +
                 "•  Use a chat in one account at a time. Two accounts writing to the same chat at once can corrupt it.\n" +
                 "•  Sync after you've worked in one account and before you switch to the other.\n" +
+                "•  One way: the source profile's sidebar is never changed, chats that are only in the other profiles stay there, and a copy used more recently than the source's is left alone. It's about sidebar entries: the messages are one file every profile reads.\n" +
                 "•  Nesting comes along: each chat sits under its nearest parent that's also in that sidebar. If the parent isn't there yet, it shows at the top level until a later sync brings it.\n" +
                 "•  Groups are matched by name. A chat grouped in one profile and ungrouped in another goes into the same-named group there (made if needed). Sync never ungroups or moves a chat that's already in a group.\n" +
                 "•  Permission modes, folder trust and connectors aren't copied; each account keeps its own. Pins aren't carried over.\n" +
@@ -916,7 +1161,7 @@ namespace DandyPicker
             var info = Ui.Stack(2,
                 Ui.Text(FolderName(l.Folder), 16, "Text", FontWeights.SemiBold),
                 Ui.Text(l.Folder, 12, "Faint"),
-                Ui.Text("Profiles: " + string.Join(" ⇄ ", l.Profiles) + " · last synced " + (l.LastSync ?? "never"), 12.5, "Muted"));
+                Ui.Text("Profiles: " + (l.From == null ? string.Join(" ⇄ ", l.Profiles) : l.From + " → " + string.Join(", ", l.Profiles.Where(x => x != l.From))) + " · last synced " + (l.LastSync ?? "never"), 12.5, "Muted"));
             var preview = Ui.Btn("Preview", delegate { Preview(l, planBox, false); });
             var sync = Ui.Btn("Sync...", delegate { Preview(l, planBox, true); }, "BtnPrimary");
             var unlink = Ui.Btn("Unlink", delegate
@@ -931,7 +1176,14 @@ namespace DandyPicker
             DockPanel.SetDock(buttons, Dock.Right);
             top.Children.Add(buttons);
             top.Children.Add(info);
-            return Ui.Stack(10, top, planBox);
+            var way = WayBox(l.Profiles, l.From, async from =>
+            {
+                try { Sessions.SetLinkFrom(l.Folder, from); }
+                catch (Exception e) { Dialogs.Info(Owner, "That didn't work", e.Message); }
+                ShowLinks();
+                await RefreshQuiet();
+            });
+            return Ui.Stack(10, top, Labeled("Direction", way), planBox);
         }
 
         async void Preview(LinkInfo l, StackPanel box, bool offerSync)
@@ -1009,30 +1261,156 @@ namespace DandyPicker
             foreach (var it in items) into.Children.Add(Ui.Text("•  " + line(it), 13, "Sub"));
         }
 
+        // The folder box: type or paste a path (it wraps, the box keeps its width), pick from the
+        // project folders that match, or browse. 'changed' runs as the text changes.
+        TextBox FolderBox(List<string> folders, Action changed, out Control whole)
+        {
+            var box = new TextBox { PlaceholderText = "Type or paste a folder path, or pick one below", TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 38 };
+            Avalonia.Automation.AutomationProperties.SetName(box, "Folder to link");
+            var matches = new StackPanel();
+            var scroll = new ScrollViewer { Content = matches, MaxHeight = 260, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            var card = Ui.Panel(scroll, 4, "Panel", "Line", 10);
+            card.SetValue(Avalonia.Controls.Documents.TextElement.FontFamilyProperty, Ui.UiFont);   // a popup doesn't get the window's
+            card.BoxShadow = Ui.Shadow();
+            var popup = new Popup { PlacementTarget = box, Placement = PlacementMode.BottomEdgeAlignedLeft, VerticalOffset = 4, Child = card };
+            bool picking = false;
+            Action fill = () =>
+            {
+                string q = (box.Text ?? "").Trim().Trim('"');
+                // The whole list when it's empty or a folder has been picked, else what matches.
+                var hits = q.Length == 0 || folders.Contains(q, StringComparer.OrdinalIgnoreCase) ? folders
+                    : folders.Where(f => f.Contains(q, StringComparison.OrdinalIgnoreCase)).OrderBy(f => FolderName(f).StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToList();
+                matches.Children.Clear();
+                foreach (var f in hits.Take(60))
+                {
+                    string folder = f;
+                    var path = Ui.Text(f, 12, "Muted");
+                    var row = Ui.Stack(1, Ui.Text(FolderName(f), 13.5, "Text", FontWeights.SemiBold), path);
+                    row.Margin = new Thickness(0, 5);
+                    var b = new Button { Theme = Ui.Theme("Row"), Content = row };
+                    b.Click += delegate { picking = true; box.Text = folder; picking = false; popup.IsOpen = false; box.Focus(); box.CaretIndex = folder.Length; };
+                    matches.Children.Add(b);
+                }
+                if (hits.Count > 60) matches.Children.Add(Pad(Ui.Text((hits.Count - 60) + " more. Keep typing to narrow the list.", 12, "Faint")));
+                card.Width = box.Bounds.Width;
+                popup.IsOpen = hits.Count > 0 && box.Bounds.Width > 0;
+            };
+            box.TextChanged += delegate { changed(); if (!picking && box.IsFocused) fill(); };
+            box.PointerReleased += delegate { if (!popup.IsOpen) fill(); };
+            box.SizeChanged += delegate { card.Width = box.Bounds.Width; };
+            // Close once focus is in neither the box nor the list (after the click that moved it).
+            EventHandler<Avalonia.Interactivity.RoutedEventArgs> left = delegate { Dispatcher.UIThread.Post(() => { if (!box.IsFocused && !card.IsKeyboardFocusWithin) popup.IsOpen = false; }, DispatcherPriority.Background); };
+            box.AddHandler(LostFocusEvent, left);
+            card.AddHandler(LostFocusEvent, left);
+            box.AddHandler(KeyDownEvent, (s, e) =>
+            {
+                if (e.Key == Key.Escape && popup.IsOpen) { popup.IsOpen = false; e.Handled = true; }
+                if (e.Key == Key.Down)
+                {
+                    if (!popup.IsOpen) fill();
+                    if (popup.IsOpen) { matches.Children.OfType<Button>().FirstOrDefault()?.Focus(NavigationMethod.Directional); e.Handled = true; }
+                }
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            card.KeyDown += (s, e) =>
+            {
+                var rows = matches.Children.OfType<Button>().ToList();
+                int at = rows.FindIndex(r => r.IsFocused);
+                if (e.Key == Key.Escape) { popup.IsOpen = false; box.Focus(); e.Handled = true; }
+                else if (e.Key == Key.Down && at + 1 < rows.Count) { rows[at + 1].Focus(NavigationMethod.Directional); e.Handled = true; }
+                else if (e.Key == Key.Up) { if (at > 0) rows[at - 1].Focus(NavigationMethod.Directional); else box.Focus(); e.Handled = true; }
+            };
+            var browse = Ui.IconBtn("folder", "Browse...", async delegate
+            {
+                var top = TopLevel.GetTopLevel(this);
+                if (top == null) return;
+                var got = await top.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions { Title = "Folder to link" });
+                string p = got.Count > 0 ? Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(got[0]) : null;
+                if (p != null) { picking = true; box.Text = p; picking = false; }
+            });
+            browse.VerticalAlignment = VerticalAlignment.Top;
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
+            Grid.SetColumn(browse, 2);
+            grid.Children.Add(box); grid.Children.Add(browse); grid.Children.Add(popup);
+            whole = grid;
+            return box;
+        }
+
+        // "Both ways" or one way from one of 'names'. 'from' is null for both ways.
+        ComboBox WayBox(List<string> names, string from, Action<string> picked)
+        {
+            var box = new ComboBox { MinWidth = 260 };
+            box.ItemsSource = new[] { "Both ways: the copy used last wins" }.Concat(names.Select(n => OneWayText(n, names))).ToList();
+            box.SelectedIndex = from == null ? 0 : names.IndexOf(from) + 1;
+            box.SelectionChanged += delegate { if (box.SelectedIndex >= 0) picked(box.SelectedIndex == 0 ? null : names[box.SelectedIndex - 1]); };
+            Avalonia.Automation.AutomationProperties.SetName(box, "Sync direction");
+            return box;
+        }
+
+        static string OneWayText(string from, IEnumerable<string> names)
+        {
+            return "One way: " + from + " → " + string.Join(", ", names.Where(n => n != from));
+        }
+
+        static Control Labeled(string label, Control c)
+        {
+            var t = Ui.Text(label, 13, "Sub");
+            t.VerticalAlignment = VerticalAlignment.Center;
+            return Ui.Row(10, t, c);
+        }
+
         Control AddLinkCard()
         {
             var folders = all.Select(s => s.Cwd).Where(c => c.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(FolderName, StringComparer.OrdinalIgnoreCase).ToList();
-            var pick = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = loaded ? "Choose a project folder..." : "Reading sessions...", IsEnabled = loaded };
-            pick.ItemsSource = folders.Select(f => FolderName(f) + "  —  " + f).ToList();
+            var hint = Ui.Text("", 12.5, "Muted");
+            var msg = Ui.Text("", 13, "ErrText");
+            msg.IsVisible = false;
+            TextBox box = null;
+            Action changed = () =>
+            {
+                msg.IsVisible = false;
+                hint.Text = "Chats in its subfolders and worktrees are included.";
+                if (string.IsNullOrWhiteSpace(box?.Text)) return;
+                try
+                {
+                    string f = Sessions.ResolveFolder(box.Text, folders);
+                    int n = all.Count(s => Sessions.InFolder(s.Cwd, f));
+                    hint.Text = (n == 1 ? "1 chat" : n + " chats") + " there, counting subfolders and worktrees.";
+                }
+                catch { }   // still typing; Link folder says what's wrong
+            };
+            Control pick;
+            box = FolderBox(folders, changed, out pick);
+            box.IsEnabled = loaded;
             string chosen = project.SelectedIndex > 0 && project.SelectedIndex <= projects.Count ? projects[project.SelectedIndex - 1] : null;
-            if (chosen != null && folders.Contains(chosen, StringComparer.OrdinalIgnoreCase)) pick.SelectedIndex = folders.FindIndex(f => string.Equals(f, chosen, StringComparison.OrdinalIgnoreCase));
+            if (chosen != null && folders.Contains(chosen, StringComparer.OrdinalIgnoreCase)) box.Text = chosen;
+            changed();
+
             var boxes = profiles.Select(p => new CheckBox { Content = p.Name + " (account " + p.Account + ")", IsChecked = true, Tag = p.Name }).ToList();
             var checks = new WrapPanel { ItemSpacing = 18 };
             foreach (var b in boxes) checks.Children.Add(b);
-            var msg = Ui.Text("", 13, "ErrText");
+            string from = null;
+            var way = new ContentControl();
+            Action ways = () =>
+            {
+                var names = boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
+                if (from != null && !names.Contains(from)) from = null;
+                way.Content = WayBox(names, from, f => from = f);
+            };
+            foreach (var b in boxes) b.IsCheckedChanged += delegate { ways(); };
+            ways();
             var link = Ui.Btn("Link folder", delegate
             {
                 try
                 {
-                    if (pick.SelectedIndex < 0) throw new InvalidOperationException("Pick a project folder first.");
-                    Sessions.AddLink(folders[pick.SelectedIndex], boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList());
+                    Sessions.AddLink(Sessions.ResolveFolder(box.Text, folders), boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList(), from);
+                    _ = RefreshQuiet();   // a one-way link changes what counts as out of sync
                     ShowLinks();
                 }
-                catch (Exception e) { msg.Text = e.Message; }
+                catch (Exception e) { msg.Text = e.Message; msg.IsVisible = true; }
             }, "BtnPrimary");
             link.HorizontalAlignment = HorizontalAlignment.Left;
-            return Card("Link a folder", pick, checks, link, msg);
+            return Card("Link a folder", pick, hint, checks, Labeled("Direction", way), msg, link);
         }
     }
 }
